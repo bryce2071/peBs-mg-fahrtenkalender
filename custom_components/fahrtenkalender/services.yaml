@@ -1,0 +1,159 @@
+fahrt_speichern:
+  fields:
+    uid:
+      selector:
+        text:
+    recurrence_id:
+      selector:
+        text:
+    umfang:
+      example: einzeln
+      selector:
+        select:
+          options:
+            - einzeln
+            - serie
+    person:
+      example: Alex
+      selector:
+        text:
+    fahrzeug:
+      example: E-Auto
+      selector:
+        text:
+    zusatz:
+      selector:
+        text:
+    datum:
+      required: true
+      example: "2027-03-15"
+      selector:
+        text:
+    zeit:
+      example: "07:30"
+      selector:
+        text:
+    ganztag:
+      selector:
+        boolean:
+    dauer:
+      example: 120
+      selector:
+        number:
+          min: 15
+          max: 1440
+          unit_of_measurement: min
+    nicht_laden:
+      selector:
+        boolean:
+    ziel:
+      example: 80
+      selector:
+        number:
+          min: -1
+          max: 100
+    ort:
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+    wdh:
+      selector:
+        select:
+          options:
+            - DAILY
+            - WEEKLY
+            - MONTHLY
+            - YEARLY
+    intervall:
+      example: 1
+      selector:
+        number:
+          min: 1
+          max: 52
+    tage:
+      example: "MO,TU,WE,TH,FR"
+      selector:
+        object:
+    monatlich:
+      selector:
+        select:
+          options:
+            - tag
+            - wochentag
+    ende:
+      selector:
+        select:
+          options:
+            - nie
+            - datum
+            - anzahl
+    bis:
+      selector:
+        text:
+    anzahl:
+      selector:
+        number:
+          min: 1
+          max: 500
+    rrule_roh:
+      selector:
+        text:
+    entity_id:
+      selector:
+        entity:
+          domain: calendar
+fahrt_loeschen:
+  fields:
+    uid:
+      required: true
+      selector:
+        text:
+    recurrence_id:
+      selector:
+        text:
+    umfang:
+      example: einzeln
+      selector:
+        select:
+          options:
+            - einzeln
+            - ab_hier
+            - serie
+    entity_id:
+      selector:
+        entity:
+          domain: calendar
+fahrt_wiederherstellen:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+favorit_speichern:
+  fields:
+    name:
+      required: true
+      example: Oma
+      selector:
+        text:
+    ort:
+      required: true
+      selector:
+        text:
+    alt:
+      selector:
+        text:
+favorit_loeschen:
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+neu_laden:
+  fields:
+    entity_id:
+      selector:
+        entity:
+          domain: calendar

@@ -1,0 +1,1590 @@
+/*
+ * Fahrten-Kalender – Lovelace-Karte der Integration „Fahrten-Kalender“ (custom:fahrten-kalender).
+ *
+ * - Ansicht „Liste“ (die nächsten Wochen nach Tagen) und „Monat“ (Monatsraster, Tag antippen)
+ * - Je Fahrt: Uhrzeit, wer fährt, Fahrzeug, Ladeziel bzw. „zuhause nur Sonne“ (Fahrzeuge mit Ladeplanung),
+ *   Serie (🔁), Fahrziel mit Route
+ * - Fahrziel schnell wählen: ★-Favoriten (eine Liste für alle Geräte) und zuletzt genutzte Ziele zum Antippen,
+ *   Vorschläge beim Tippen, „Als Favorit merken“; in der Liste steht dann der Name des Favoriten statt der Adresse
+ * - Fahrt antippen = bearbeiten (bei Serien: nur dieser Termin oder ganze Serie), löschen, einzelnen Serientermin
+ *   überspringen; „+ Fahrt“ = neue Fahrt, auch als Serie (auch „täglich“ nur an angehakten Wochentagen, z. B. Mo–Fr)
+ * - Termine kommen über die Kalender-Schnittstelle von Home Assistant; gespeichert, gelöscht und wiederhergestellt
+ *   wird über die Dienste der Integration (fahrtenkalender.fahrt_speichern usw.)
+ * - Gelöschte Fahrten bleiben eine Zeit lang im Papierkorb: oben das Symbol mit der Anzahl öffnet „Gelöschte Fahrten“,
+ *   dort „Wiederherstellen“; direkt nach dem Löschen steht zusätzlich „Rückgängig“ in der Meldung
+ * - Lädt neu nach jeder Änderung (auch von anderen Geräten), alle 10 min und beim Zurückkehren zur Seite
+ *
+ * Konfiguration (alles optional außer type – Kalender, Personen und Fahrzeuge kommen aus der Integration):
+ *   type: custom:fahrten-kalender
+ *   entity: calendar.…          anderer Kalender als in der Integration
+ *   personen: [Alex, Kim]       andere Reihenfolge/Auswahl als in der Integration
+ *   farben: {Alex: "#1e88e5"}
+ *   ansicht: liste | monat
+ *   tage: 10                    Zeitraum der Liste (in der Karte umstellbar)
+ *   titel: ""
+ *   ladeziel_standard: 100      Ladeziel neuer Fahrten; strecke = automatisch nach Strecke
+ *   abfahrt: "07:00"            übliche Abfahrt neuer Fahrten – oder abfahrt_entity: input_datetime.…
+ *   signatur_entity: sensor.…   Karte lädt neu, wenn sich dessen Attribut „signatur“ ändert
+ *   routen_entity: sensor.…     „zuletzt genutzt“ aus einem eigenen Sensor (Attribut routen {…: {ort, km, zeit}})
+ *   aktualisieren_dienst: fahrtenkalender.neu_laden   (⟳)
+ *   hinweis_ohne_laden: "…"     Text bei Fahrzeugen ohne Ladeplanung
+ *   hinweis_nur_sonne: "…"      Erklärung unter „Zuhause nur Sonne“
+ */
+const FK_VERSION = "1.8.0";
+const DOMAIN = "fahrtenkalender";
+const WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const WT_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const FREQ_NAMEN = {
+  DAILY: ["täglich", "Tage", "Tag"],
+  WEEKLY: ["wöchentlich", "Wochen", "Woche"],
+  MONTHLY: ["monatlich", "Monate", "Monat"],
+  YEARLY: ["jährlich", "Jahre", "Jahr"],
+};
+const STANDARD_FARBEN = ["#1e88e5", "#d81b60", "#00897b", "#8e24aa", "#f4511e"];
+const STANDARD = {
+  entity: "",
+  personen: [],
+  farben: {},
+  ansicht: "liste",
+  tage: 10,
+  titel: "",
+  signatur_entity: "",
+  abfahrt_entity: "",
+  abfahrt: "07:00",
+  routen_entity: "",
+  aktualisieren_dienst: `${DOMAIN}.neu_laden`,
+  ladeziel_standard: 100,
+  hinweis_ohne_laden: "",
+  hinweis_nur_sonne: "",
+  papierkorb_entity: "",
+  favoriten_entity: "",
+};
+const STANDARD_ENTITAETEN = { papierkorb: "sensor.fahrten_kalender_papierkorb", favoriten: "sensor.fahrten_kalender_favoriten" };
+const NUR_SONNE_TEXT = "kein Netzstrom für diese Fahrt (z. B. Laden am Ziel), Sonnenüberschuss lädt trotzdem";
+const ZEITRAEUME = [3, 7, 10, 14, 21, 28, 42, 56, 84];
+
+// ---------- reine Hilfsfunktionen (ohne DOM, in Node testbar) ----------
+
+export function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+export function pad(n) {
+  return String(n).padStart(2, "0");
+}
+
+// Datumsrechnung mit "JJJJ-MM-TT" (ohne Zeitzonen-Effekte)
+export function dParse(s) {
+  const [y, m, d] = String(s).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+export function dStr(dt) {
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+export function dAdd(s, n) {
+  const dt = dParse(s);
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dStr(dt);
+}
+export function dWt(s) {
+  return (dParse(s).getUTCDay() + 6) % 7; // 0 = Montag
+}
+export function monatPlus(erster, n) {
+  const [y, m] = String(erster).split("-").map(Number);
+  return dStr(new Date(Date.UTC(y, m - 1 + n, 1)));
+}
+export function datumKurz(s) {
+  return `${WT[dWt(s)]} ${s.slice(8, 10)}.${s.slice(5, 7)}.`;
+}
+export function datumLang(s) {
+  return `${WT_LANG[dWt(s)]}, ${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}`;
+}
+
+// Datum und Uhrzeit „jetzt“ in der Zeitzone von Home Assistant
+export function jetztIn(tz, date = new Date()) {
+  let teile;
+  try {
+    teile = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz || undefined, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(date);
+  } catch (e) {
+    teile = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(date);
+  }
+  const p = {};
+  for (const x of teile) p[x.type] = x.value;
+  const std = p.hour === "24" ? "00" : p.hour;
+  return { datum: `${p.year}-${p.month}-${p.day}`, zeit: `${std}:${p.minute}` };
+}
+
+export function regelZerlegen(rrule) {
+  const t = {};
+  String(rrule || "").replace(/^RRULE:/i, "").split(";").forEach((p) => {
+    const i = p.indexOf("=");
+    if (i > 0) t[p.slice(0, i).trim().toUpperCase()] = p.slice(i + 1).trim().toUpperCase();
+  });
+  return t;
+}
+
+export function untilDatum(u, tz) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(String(u || ""));
+  if (!m) return "";
+  if (m[4] && m[7]) return jetztIn(tz, new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]))).datum;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+// RRULE als deutscher Text, z. B. „alle 2 Wochen Sa, bis 31.01.2027“
+export function regelText(rrule, tz) {
+  if (!rrule) return "";
+  const t = regelZerlegen(rrule);
+  const n = parseInt(t.INTERVAL || "1", 10) || 1;
+  const namen = FREQ_NAMEN[t.FREQ] || [String(t.FREQ || "").toLowerCase(), "", ""];
+  const tage = (t.BYDAY || "").split(",").filter(Boolean);
+  let txt;
+  if ((t.FREQ === "WEEKLY" || t.FREQ === "DAILY") && n === 1 && [...tage].sort().join(",") === "FR,MO,TH,TU,WE") {
+    txt = "werktags";
+  } else if (t.FREQ === "DAILY" && tage.length && tage.every((d) => CODES.includes(d))) {
+    // täglich, aber nur an bestimmten Wochentagen: „täglich außer So“ bzw. „täglich Mo, Mi, Fr“
+    const an = CODES.filter((c) => tage.includes(c));
+    const rest = CODES.filter((c) => !an.includes(c));
+    const kurz = (l) => l.map((c) => WT[CODES.indexOf(c)]).join(", ");
+    txt = n === 1 ? namen[0] : `alle ${n} ${namen[1]}`;
+    if (rest.length && rest.length < an.length) txt += " außer " + kurz(rest);
+    else if (rest.length) txt += " " + kurz(an);
+  } else {
+    txt = n === 1 ? namen[0] : `alle ${n} ${namen[1]}`;
+    const liste = [];
+    for (const d of tage) {
+      const m = /^([+-]?\d*)([A-Z]{2})$/.exec(d);
+      if (!m) continue;
+      const nr = m[1].replace("+", "");
+      let name = WT[CODES.indexOf(m[2])] || m[2];
+      if (nr === "-1") name = "letzter " + name;
+      else if (nr) name = nr + ". " + name;
+      liste.push(name);
+    }
+    if (liste.length) txt += " " + liste.join(", ");
+  }
+  if (t.COUNT) txt += `, ${t.COUNT} Termine`;
+  if (t.UNTIL) {
+    const b = untilDatum(t.UNTIL, tz);
+    if (b) txt += `, bis ${b.slice(8, 10)}.${b.slice(5, 7)}.${b.slice(0, 4)}`;
+  }
+  return txt;
+}
+
+// RRULE in Formularwerte; unbekannt = Regel hat Teile, die das Formular nicht abbildet
+export function regelLesen(rrule, tz) {
+  const r = { wdh: "", intervall: 1, tage: [], monatlich: "tag", ende: "nie", bis: "", anzahl: 10, unbekannt: false };
+  if (!rrule) return r;
+  const t = regelZerlegen(rrule);
+  r.wdh = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(t.FREQ) ? t.FREQ : "";
+  r.intervall = Math.max(1, parseInt(t.INTERVAL || "1", 10) || 1);
+  const tage = (t.BYDAY || "").split(",").filter(Boolean);
+  const an = CODES.filter((c) => tage.includes(c));
+  if (r.wdh === "WEEKLY") r.tage = an;
+  if (r.wdh === "DAILY") r.tage = an.length ? an : [...CODES]; // täglich ohne Wochentage = alle 7 angehakt
+  if (r.wdh === "MONTHLY" && tage.length === 1 && /^[+-]?\d+[A-Z]{2}$/.test(tage[0])) r.monatlich = "wochentag";
+  if (t.UNTIL) {
+    r.ende = "datum";
+    r.bis = untilDatum(t.UNTIL, tz);
+  } else if (t.COUNT) {
+    r.ende = "anzahl";
+    r.anzahl = parseInt(t.COUNT, 10) || 10;
+  }
+  const bekannt = ["FREQ", "INTERVAL", "BYDAY", "UNTIL", "COUNT", "WKST"];
+  r.unbekannt =
+    !r.wdh ||
+    Object.keys(t).some((k) => !bekannt.includes(k)) ||
+    (r.wdh === "WEEKLY" && an.length !== tage.length) ||
+    (r.wdh === "DAILY" && tage.length > 0 && an.length !== tage.length) ||
+    (r.wdh === "YEARLY" && tage.length > 0) ||
+    (r.wdh === "MONTHLY" && tage.length > 0 && r.monatlich !== "wochentag");
+  return r;
+}
+
+// Fahrzeuge aus der Integration: [{name, laden}] – laden = mit Ladeplanung (Ladeziel, „zuhause nur Sonne“)
+export function fahrzeugeAus(liste) {
+  const l = Array.isArray(liste)
+    ? liste.filter((x) => x && String(x.name || "").trim()).map((x) => ({ name: String(x.name).trim(), laden: !!x.laden }))
+    : [];
+  return l.length ? l : [{ name: "E-Auto", laden: true }];
+}
+
+export function fahrzeugLaden(name, fahrzeuge) {
+  const f = (fahrzeuge || []).find((x) => x.name === name);
+  return f ? f.laden : true;
+}
+
+function rxText(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Welches Fahrzeug steht vorne im Titel? Der volle Name – oder, wenn eindeutig, sein erstes Wort
+// (ältere Titel wie „Kombi Alex …“ für „Kombi Diesel“). Unbekannt: das erste Fahrzeug, der ganze Titel bleibt Zusatz.
+export function fahrzeugImTitel(titel, fahrzeuge) {
+  const t = String(titel || "");
+  const l = fahrzeugeAus(fahrzeuge);
+  const passt = (vorsatz) =>
+    new RegExp("^\\s*" + String(vorsatz).trim().split(/\s+/).map(rxText).join("\\s+") + "(?![\\p{L}\\d])", "iu").exec(t);
+  const voll = l
+    .map((f) => ({ f, m: passt(f.name) }))
+    .filter((x) => x.m)
+    .sort((a, b) => b.m[0].length - a.m[0].length)[0];
+  if (voll) return { fahrzeug: voll.f, rest: t.slice(voll.m[0].length), unbekannt: false };
+  const erste = l.map((f) => f.name.split(/\s+/)[0].toLowerCase());
+  for (const f of l) {
+    const wort = f.name.split(/\s+/)[0];
+    if (wort === f.name || erste.filter((x) => x === wort.toLowerCase()).length !== 1) continue;
+    const m = passt(wort);
+    if (m) return { fahrzeug: f, rest: t.slice(m[0].length), unbekannt: false };
+  }
+  return { fahrzeug: l[0], rest: t, unbekannt: true };
+}
+
+const KEIN_NAME = ["nicht", "zuhause", "zu", "nach", "nur"];
+
+// Fahrzeug, Person, „zuhause nur Sonne“ (alt: „zu Hause nur Sonne“, „nicht laden“), Ladeziel und übriger Titeltext
+// aus Titel und Beschreibung. Ladeziel: Zahl = „NN%“, -1 = „nach Strecke“, 0 = ohne Angabe (zählt als 100 %).
+export function titelInfo(summary, description, fahrzeuge) {
+  const titel = String(summary || "");
+  const gesamt = titel + " " + String(description || "");
+  const { fahrzeug, rest, unbekannt } = fahrzeugImTitel(titel, fahrzeuge);
+  const laden = !!fahrzeug.laden;
+  let person = "";
+  let zusatz = rest;
+  if (!unbekannt) {
+    const pm = /^\s*:?\s*([\p{L}][\p{L}\-]*)/u.exec(rest);
+    if (pm && !KEIN_NAME.includes(pm[1].toLowerCase())) {
+      person = pm[1];
+      zusatz = rest.slice(pm[0].length);
+    }
+  }
+  const nichtLaden = laden && /nicht\s+laden|nur\s+sonne/i.test(gesamt);
+  const zm = /(\d{1,3})\s*%/.exec(gesamt);
+  const strecke = /nach\s+strecke/i.test(gesamt);
+  const ziel = !laden || nichtLaden ? 0 : zm ? parseInt(zm[1], 10) : strecke ? -1 : 0;
+  if (laden) zusatz = zusatz.replace(/(zu\s*hause\s+)?(nicht\s+laden|nur\s+sonne)/i, "").replace(/\d{1,3}\s*%/, "").replace(/nach\s+strecke/i, "");
+  zusatz = zusatz.replace(/\s+/g, " ").trim();
+  return { person, nichtLaden, ziel, zusatz, fahrzeug: fahrzeug.name, laden };
+}
+
+// Titel so, wie fahrtenkalender.fahrt_speichern ihn schreibt
+export function titelBauen(person, nichtLaden, ziel, zusatz, fahrzeug, fahrzeuge) {
+  const l = fahrzeugeAus(fahrzeuge);
+  const f = l.find((x) => x.name === fahrzeug) || l[0];
+  const teile = [f.name];
+  const p = String(person || "").trim();
+  if (p) teile.push(p);
+  if (f.laden) {
+    if (nichtLaden) teile.push("zuhause nur Sonne");
+    else if (ziel > 0) teile.push(`${ziel}%`);
+    else if (ziel < 0) teile.push("nach Strecke");
+  }
+  const z = String(zusatz || "").trim();
+  if (z) teile.push(z);
+  return teile.join(" ");
+}
+
+// Termin aus der Kalender-Schnittstelle von Home Assistant aufbereiten
+export function eventAufbereiten(roh, fahrzeuge) {
+  const s = roh.start || {};
+  const e = roh.end || {};
+  const ganztag = !!s.date && !s.dateTime;
+  const startRoh = s.dateTime || s.date || "";
+  const datum = startRoh.slice(0, 10);
+  const zeit = ganztag ? "" : startRoh.slice(11, 16);
+  let dauerMin = 120;
+  if (!ganztag && s.dateTime && e.dateTime) {
+    const d = Math.round((Date.parse(e.dateTime) - Date.parse(s.dateTime)) / 60000);
+    if (d > 0) dauerMin = d;
+  }
+  const info = titelInfo(roh.summary, roh.description, fahrzeuge);
+  return {
+    uid: roh.uid || "",
+    rid: roh.recurrence_id || "",
+    rrule: roh.rrule || "",
+    serie: !!(roh.rrule || roh.recurrence_id),
+    titel: roh.summary || "",
+    notiz: roh.description || "",
+    ort: roh.location || "",
+    ganztag,
+    datum,
+    zeit,
+    endeZeit: !ganztag && e.dateTime ? e.dateTime.slice(11, 16) : "",
+    dauerMin,
+    endMs: e.dateTime ? Date.parse(e.dateTime) : NaN,
+    sort: datum + " " + (ganztag ? "00:00" : zeit),
+    ...info,
+    key: [roh.uid || "", roh.recurrence_id || "", startRoh].join("|"),
+  };
+}
+
+export function routeUrl(ort, navigieren) {
+  return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(ort) + "&travelmode=driving" + (navigieren ? "&dir_action=navigate" : "");
+}
+
+// ---------- Fahrziel: Favoriten und zuletzt genutzte Ziele ----------
+export function ortNorm(s) {
+  return String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function favoritenAus(st) {
+  const l = st && st.attributes && Array.isArray(st.attributes.liste) ? st.attributes.liste : [];
+  return l.filter((x) => x && x.name && x.ort).map((x) => ({ name: String(x.name), ort: String(x.ort) }));
+}
+
+// Zuletzt genutzte Ziele (Attribut zuletzt der Favoriten oder routen eines eigenen Sensors): neueste zuerst,
+// ohne Favoriten und ohne offensichtliche Fehltreffer (Kürzel wie „Ta“, über 1.000 km)
+export function zuletztAus(st, fav, max = 6) {
+  const a = (st && st.attributes) || {};
+  const r = Array.isArray(a.zuletzt) ? a.zuletzt : a.routen && typeof a.routen === "object" ? Object.values(a.routen) : [];
+  const favOrte = new Set((fav || []).map((x) => ortNorm(x.ort)));
+  return r
+    .filter((x) => x && x.ort && String(x.ort).trim().length >= 4 && !favOrte.has(ortNorm(x.ort)) && !(Number(x.km) > 1000))
+    .sort((a, b) => String(b.zeit || "").localeCompare(String(a.zeit || "")))
+    .slice(0, max)
+    .map((x) => ({ ort: String(x.ort).trim() }));
+}
+
+// Favorit zur Adresse – oder zum Namen, falls jemand nur „TA“ ins Feld tippt
+export function favFuerOrt(ort, fav) {
+  const n = ortNorm(ort);
+  if (!n) return null;
+  const l = fav || [];
+  return l.find((x) => ortNorm(x.ort) === n) || l.find((x) => ortNorm(x.name) === n) || null;
+}
+
+// Was ins Fahrziel des Termins kommt: beim Namen eines Favoriten dessen volle Adresse
+export function ortFuerTermin(ort, fav) {
+  const s = String(ort || "").trim();
+  const x = favFuerOrt(s, fav);
+  return x ? x.ort : s;
+}
+
+export function ortKurz(ort, max = 24) {
+  const s = String(ort || "").trim();
+  const k = s.split(",")[0].trim() || s;
+  return k.length > max ? k.slice(0, max - 1) + "…" : k;
+}
+
+export function ortExtraHtml(d, m) {
+  const f = d.f;
+  const fav = d.favListe || m.favoriten || [];
+  const zul = zuletztAus(m.routenSt, fav);
+  const aktiv = favFuerOrt(f.ort, fav);
+  const edit = !!d.favEdit && fav.length > 0;
+  const busy = d.favBusy ? " disabled" : "";
+  let h = "";
+  if (fav.length) {
+    h += `<div class="orte"><span class="olbl" title="Favoriten">${icon("mdi:star")}</span>${fav.map((x) => edit
+      ? `<button class="ort weg" data-a="favWeg" data-v="${esc(x.name)}" title="${esc(x.name)} löschen"${busy}>${esc(x.name)} ${icon("mdi:close")}</button>`
+      : `<button class="ort${aktiv === x ? " an" : ""}" data-a="ortWahl" data-v="${esc(x.ort)}" title="${esc(x.ort)}">${esc(x.name)}</button>`).join("")}<button class="ort leise" data-a="favEdit" title="${edit ? "Fertig" : "Favoriten bearbeiten"}"${busy}>${edit ? "Fertig" : icon("mdi:pencil")}</button></div>`;
+  }
+  if (zul.length && !edit) {
+    h += `<div class="orte"><span class="olbl" title="Zuletzt genutzt">${icon("mdi:history")}</span>${zul.map((x) =>
+      `<button class="ort leise${ortNorm(f.ort) === ortNorm(x.ort) ? " an" : ""}" data-a="ortWahl" data-v="${esc(x.ort)}" title="${esc(x.ort)}">${esc(ortKurz(x.ort))}</button>`).join("")}</div>`;
+  }
+  if (d.favForm) {
+    h += `<div class="zeile favform"><label>Name</label><input type="text" class="voll" data-f="favName" value="${esc(f.favName || "")}" maxlength="40" placeholder="kurz, z. B. Oma" enterkeyhint="done"><button class="btn haupt" data-a="favSpeichern"${busy}>${d.favBusy ? "…" : "Merken"}</button><button class="btn" data-a="favAbbr"${busy}>Abbrechen</button></div>`;
+  }
+  const ziel = aktiv ? aktiv.ort : String(f.ort || "").trim();
+  const knoepfe = [];
+  if (!d.favForm && !aktiv && ziel.length >= 3) knoepfe.push(`<button class="btn mini" data-a="favNeu">${icon("mdi:star-outline")} Als Favorit merken</button>`);
+  if (ziel) knoepfe.push(`<a href="${esc(routeUrl(ziel, false))}" target="_blank" rel="noopener">${icon("mdi:directions")} Route in Google Maps</a>`);
+  if (knoepfe.length) h += `<div class="zeile rechts">${knoepfe.join("")}</div>`;
+  if (d.favFehler) h += `<div class="fehler">${esc(d.favFehler)}</div>`;
+  return h;
+}
+
+export function ortDatalist(d, m) {
+  const fav = d.favListe || m.favoriten || [];
+  const zul = zuletztAus(m.routenSt, fav, 12);
+  return fav.map((x) => `<option value="${esc(x.ort)}" label="★ ${esc(x.name)}"></option>`).join("") +
+    zul.map((x) => `<option value="${esc(x.ort)}"></option>`).join("");
+}
+
+// Monatsraster ab Montag; „erster“ = "JJJJ-MM-01"
+export function monatsRaster(erster) {
+  const monat = erster.slice(0, 7);
+  const tage = [];
+  let d = dAdd(erster, -dWt(erster));
+  for (let i = 0; i < 42; i++) {
+    tage.push(d);
+    d = dAdd(d, 1);
+  }
+  while (tage.length > 28 && tage.slice(-7).every((x) => x.slice(0, 7) !== monat)) tage.splice(-7);
+  return tage;
+}
+
+export function monatlichTexte(datum) {
+  const tag = parseInt(datum.slice(8, 10), 10);
+  const n = Math.floor((tag - 1) / 7) + 1;
+  const wt = WT_LANG[dWt(datum)];
+  return { tag: `jeden Monat am ${tag}.`, wochentag: n === 5 ? `jeden letzten ${wt}` : `jeden ${n}. ${wt}` };
+}
+
+export function ladeText(ev, mehrereLadend) {
+  if (!ev.laden) return ev.fahrzeug || "ohne Laden";
+  const t = ev.nichtLaden ? "zuhause nur Sonne" : ev.ziel > 0 ? `${ev.ziel}%` : ev.ziel < 0 ? "nach Strecke" : "100%";
+  return mehrereLadend && ev.fahrzeug ? `${ev.fahrzeug} · ${t}` : t;
+}
+
+// Zeitraum der Liste als Text: „10 Tage“, „3 Wochen“ (dativ: „10 Tagen“)
+export function zeitraumText(tage, dativ) {
+  const t = Number(tage);
+  if (t >= 14 && t % 7 === 0) return `${t / 7} Wochen`;
+  if (t === 1) return "1 Tag";
+  return `${t} ${dativ ? "Tagen" : "Tage"}`;
+}
+
+export function zeitraumListe(tage) {
+  const l = ZEITRAEUME.slice();
+  if (!l.includes(Number(tage))) l.push(Number(tage));
+  return l.sort((a, b) => a - b);
+}
+
+// ---------- Datum schnell wählen (Heute / Morgen) ----------
+
+// Nächste sinnvolle Abfahrt heute: jetzt + 15 min, auf die Viertelstunde aufgerundet ("" = erst nach Mitternacht)
+export function naechsteAbfahrt(jetztZeit) {
+  const [h, mi] = String(jetztZeit || "").split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(mi)) return "";
+  const min = Math.ceil((h * 60 + mi + 15) / 15) * 15;
+  return min >= 24 * 60 ? "" : `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+}
+
+// Abfahrt einer neuen Fahrt an „datum“: heute und schon vorbei → nächste sinnvolle Uhrzeit, sonst unverändert
+export function zeitFuerTag(datum, zeit, heute) {
+  if (datum !== heute.datum || String(zeit || "") > heute.zeit) return zeit;
+  return naechsteAbfahrt(heute.zeit) || zeit;
+}
+
+// Knöpfe „Heute“ / „Morgen“ unter dem Datum; der passende ist hervorgehoben
+export function datumSchnellHtml(f, m) {
+  const h = m.heute.datum;
+  const knopf = (n, text) => {
+    const d = dAdd(h, n);
+    return `<button data-a="datumSchnell" data-v="${n}" class="${f.datum === d ? "an" : ""}" title="${esc(datumLang(d))}">${text}</button>`;
+  };
+  return `<div class="zeile schnell"><span class="lbl"></span><div class="seg">${knopf(0, "Heute")}${knopf(1, "Morgen")}</div></div>`;
+}
+
+// ---------- Gelöschte Fahrten (Papierkorb, 10 Tage) ----------
+
+export function papierkorbAus(st) {
+  const l = st && st.attributes && Array.isArray(st.attributes.liste) ? st.attributes.liste : [];
+  return l.filter((x) => x && x.id);
+}
+
+export function papierkorbTage(st) {
+  const t = Number(st && st.attributes && st.attributes.tage);
+  return t > 0 ? t : 10;
+}
+
+export function umfangText(x, tz) {
+  const regel = x.regel ? regelText(x.regel, tz) : "";
+  if (x.umfang === "einzeln") return "nur dieser Termin der Serie" + (regel ? ` (${regel})` : "");
+  if (x.umfang === "ab_hier") return "dieser und alle folgenden Termine" + (regel ? ` (${regel})` : "");
+  if (x.umfang === "serie") return "ganze Serie" + (regel ? `: ${regel}` : "");
+  return "";
+}
+
+export function pkZeileHtml(x, m) {
+  const info = titelInfo(x.titel, "", m.fahrzeuge);
+  const tag = x.datum ? datumKurz(x.datum) : "";
+  const uhr = x.ganztag ? "ganztägig" : x.zeit || "";
+  let wann;
+  if (x.umfang === "serie") wann = [umfangText(x, m.tz), uhr].filter(Boolean).join(" · ");
+  else if (x.umfang === "ab_hier") wann = [tag ? `ab ${tag} ${uhr}`.trim() : "", umfangText(x, m.tz)].filter(Boolean).join(" · ");
+  else wann = [`${tag} ${uhr}`.trim(), umfangText(x, m.tz)].filter(Boolean).join(" · ");
+  const gel = x.geloescht ? jetztIn(m.tz, new Date(Date.parse(x.geloescht))) : null;
+  const bis = x.bis ? jetztIn(m.tz, new Date(Date.parse(x.bis))) : null;
+  const vorbei = (x.umfang === "einzeln" || x.umfang === "termin") && x.datum && x.datum < m.heute.datum;
+  const fv = x.ort ? favFuerOrt(x.ort, m.favoriten) : null;
+  const busy = m.pkBusy ? " disabled" : "";
+  return `<div class="ev pk${vorbei ? " vorbei" : ""}${info.nichtLaden || !info.laden ? " ohne" : ""}" style="--farbe:${farbeFuer(info.person, m.cfg)}">
+  <div class="mitte">
+    <div class="z1"><span class="wer">${esc(info.person || "–")}</span><span class="badge${!info.laden ? " as" : info.nichtLaden ? " nl" : info.ziel >= 0 ? " ld" : ""}">${esc(ladeText(info, m.mehrereLadend))}</span>${info.zusatz ? `<span class="zusatz">${esc(info.zusatz)}</span>` : ""}</div>
+    <div class="z2">${icon(x.umfang === "serie" || x.umfang === "ab_hier" ? "mdi:repeat" : "mdi:calendar")}<span>${esc(wann)}</span></div>
+    ${x.ort ? `<div class="z2">${icon(fv ? "mdi:star" : "mdi:map-marker")}<span title="${esc(x.ort)}">${esc(fv ? fv.name : x.ort)}</span></div>` : ""}
+    <div class="z3">gelöscht ${gel ? esc(datumKurz(gel.datum) + " " + gel.zeit) : ""}${bis ? " · wiederherstellbar bis " + esc(datumKurz(bis.datum)) : ""}${vorbei ? " · liegt in der Vergangenheit" : ""}</div>
+  </div>
+  <button class="knopf wh" data-a="wiederher" data-v="${esc(x.id)}"${busy}>${m.pkBusy === x.id ? "Hole zurück …" : icon("mdi:restore") + "Wiederherstellen"}</button>
+</div>`;
+}
+
+export function geloeschtHtml(m) {
+  const l = m.papierkorb || [];
+  let html = `<div class="pk-kopf">${icon("mdi:delete-restore")}<span>Gelöschte Fahrten bleiben ${m.pkTage} Tage hier und lassen sich wiederherstellen – auch übersprungene Serientermine und beendete Serien.</span></div>`;
+  if (!l.length) return html + `<div class="leer">Keine gelöschten Fahrten.<br><button class="knopf" data-a="ansicht" data-v="${esc(m.ansichtVorher || "liste")}">Zurück</button></div>`;
+  for (const x of l) html += pkZeileHtml(x, m);
+  return html;
+}
+
+function opt(wert, text, aktuell) {
+  return `<option value="${esc(wert)}"${String(wert) === String(aktuell) ? " selected" : ""}>${esc(text)}</option>`;
+}
+
+function icon(name) {
+  return `<ha-icon icon="${name}"></ha-icon>`;
+}
+
+// ---------- Darstellung (liefert HTML-Text) ----------
+
+export function farbeFuer(person, cfg) {
+  if (cfg.farben && cfg.farben[person]) return cfg.farben[person];
+  const i = cfg.personen.indexOf(person);
+  return i >= 0 ? STANDARD_FARBEN[i % STANDARD_FARBEN.length] : "var(--secondary-text-color)";
+}
+
+export function zeileHtml(ev, m) {
+  const vorbei = ev.ganztag ? ev.datum < m.heute.datum : ev.endMs < m.jetztMs;
+  const zeit = ev.ganztag ? `<span class="gt">ganztägig</span>` : esc(ev.zeit);
+  const regel = ev.rrule ? regelText(ev.rrule, m.tz) : ev.serie ? "Serie, einzeln geändert" : "";
+  const fv = ev.ort ? favFuerOrt(ev.ort, m.favoriten) : null;
+  return `<div class="ev${vorbei ? " vorbei" : ""}${ev.nichtLaden || !ev.laden ? " ohne" : ""}" style="--farbe:${farbeFuer(ev.person, m.cfg)}" data-a="ev" data-k="${esc(ev.key)}" role="button" tabindex="0">
+  <div class="zeit">${zeit}</div>
+  <div class="mitte">
+    <div class="z1"><span class="wer">${esc(ev.person || "–")}</span><span class="badge${!ev.laden ? " as" : ev.nichtLaden ? " nl" : ev.ziel >= 0 ? " ld" : ""}">${esc(ladeText(ev, m.mehrereLadend))}</span>${ev.zusatz ? `<span class="zusatz">${esc(ev.zusatz)}</span>` : ""}</div>
+    ${ev.ort ? `<div class="z2">${icon(fv ? "mdi:star" : "mdi:map-marker")}<span title="${esc(ev.ort)}">${esc(fv ? fv.name : ev.ort)}</span></div>` : ""}
+    ${regel ? `<div class="z2">${icon("mdi:repeat")}<span>${esc(regel)}</span></div>` : ""}
+    ${ev.notiz ? `<div class="z3">${esc(ev.notiz)}</div>` : ""}
+  </div>
+  ${ev.ort ? `<a class="nav" href="${esc(routeUrl(ev.ort, false))}" target="_blank" rel="noopener" title="Route in Google Maps" data-a="link">${icon("mdi:directions")}</a>` : ""}
+</div>`;
+}
+
+export function listeHtml(m) {
+  const h = m.heute.datum;
+  const bis = dAdd(h, m.tage);
+  const evs = m.events.filter((e) => e.datum >= h && e.datum < bis);
+  const naechster = zeitraumListe(m.tage).find((t) => t > m.tage);
+  const mehr = naechster ? `<button class="mehr" data-a="mehr" data-v="${naechster}">Mehr anzeigen (${zeitraumText(naechster)})</button>` : "";
+  if (!evs.length) {
+    return `<div class="leer">Keine Fahrten in den nächsten ${zeitraumText(m.tage, true)}.<br><button class="knopf" data-a="neu">${icon("mdi:plus")}Fahrt eintragen</button></div>${mehr}`;
+  }
+  let html = "";
+  let tag = "";
+  for (const ev of evs) {
+    if (ev.datum !== tag) {
+      tag = ev.datum;
+      const vorsatz = tag === h ? "Heute · " : tag === dAdd(h, 1) ? "Morgen · " : "";
+      html += `<div class="tag-kopf${tag === h ? " heute" : ""}">${vorsatz}${esc(datumKurz(tag))}</div>`;
+    }
+    html += zeileHtml(ev, m);
+  }
+  html += mehr;
+  return html;
+}
+
+export function monatHtml(m) {
+  const tage = monatsRaster(m.monat);
+  const monat = m.monat.slice(0, 7);
+  const proTag = {};
+  for (const ev of m.events) (proTag[ev.datum] = proTag[ev.datum] || []).push(ev);
+  const [y, mo] = m.monat.split("-").map(Number);
+  let html = `<div class="mkopf">
+  <button class="icon" data-a="monat" data-v="-1" title="Vormonat">${icon("mdi:chevron-left")}</button>
+  <span class="mname">${MONATE[mo - 1]} ${y}</span>
+  <button class="icon" data-a="monat" data-v="1" title="Nächster Monat">${icon("mdi:chevron-right")}</button>
+  <button class="klein" data-a="monat" data-v="0">Heute</button>
+</div><div class="raster">${WT.map((w) => `<div class="wt">${w}</div>`).join("")}`;
+  for (const d of tage) {
+    const evs = proTag[d] || [];
+    const kl = ["zelle"];
+    if (d.slice(0, 7) !== monat) kl.push("fremd");
+    if (d === m.heute.datum) kl.push("heute");
+    if (d === m.tag) kl.push("wahl");
+    const chips = evs.slice(0, 3).map((ev) =>
+      `<span class="chip${ev.nichtLaden || !ev.laden ? " nl" : ""}" style="--farbe:${farbeFuer(ev.person, m.cfg)}">${ev.ganztag ? "ganzt." : esc(ev.zeit)}</span>`).join("");
+    const mehr = evs.length > 3 ? `<span class="plus">+${evs.length - 3}</span>` : "";
+    html += `<button class="${kl.join(" ")}" data-a="tag" data-v="${d}"><span class="nr">${parseInt(d.slice(8, 10), 10)}</span>${chips}${mehr}</button>`;
+  }
+  html += `</div>`;
+  const evs = proTag[m.tag] || [];
+  html += `<div class="tag-kopf${m.tag === m.heute.datum ? " heute" : ""}">${esc(datumLang(m.tag))}</div>`;
+  html += evs.length ? evs.map((ev) => zeileHtml(ev, m)).join("") : `<div class="leer klein">Keine Fahrt an diesem Tag.</div>`;
+  if (m.tag >= m.heute.datum) html += `<button class="mehr" data-a="neu" data-v="${m.tag}">${icon("mdi:plus")} Fahrt an diesem Tag</button>`;
+  return html;
+}
+
+export function karteHtml(m) {
+  const rueck = m.rueckId ? ` <button class="klein" data-a="wiederher" data-v="${esc(m.rueckId)}"${m.pkBusy ? " disabled" : ""}>Rückgängig</button>` : "";
+  const status = m.fehler
+    ? `<div class="status fehler">${esc(m.fehler)}</div>`
+    : m.meldung
+      ? `<div class="status ${m.meldungFehler ? "fehler" : "ok"}">${esc(m.meldung)}${rueck}</div>`
+      : "";
+  const n = (m.papierkorb || []).length;
+  const imPk = m.ansicht === "geloescht";
+  const pkKnopf = n || imPk
+    ? `<button class="icon pk${imPk ? " an" : ""}" data-a="ansicht" data-v="${imPk ? esc(m.ansichtVorher || "liste") : "geloescht"}" title="Gelöschte Fahrten (${m.pkTage} Tage wiederherstellbar)">${icon("mdi:delete-restore")}${n ? `<span class="zahl">${n}</span>` : ""}</button>`
+    : "";
+  return `<ha-card>
+<div class="kopf">
+  ${m.cfg.titel ? `<div class="titel">${esc(m.cfg.titel)}</div>` : ""}
+  <div class="seg">
+    <button data-a="ansicht" data-v="liste" class="${m.ansicht === "liste" ? "an" : ""}">Liste</button>
+    <button data-a="ansicht" data-v="monat" class="${m.ansicht === "monat" ? "an" : ""}">Monat</button>
+  </div>
+  ${m.ansicht === "liste" ? `<select class="zeitraum" data-z="tage" title="Zeitraum der Liste">${zeitraumListe(m.tage).map((t) => opt(t, zeitraumText(t), m.tage)).join("")}</select>` : ""}
+  <span class="spacer"></span>
+  ${pkKnopf}
+  <button class="icon${m.laedt ? " dreht" : ""}" data-a="laden" title="Termine neu abholen">${icon("mdi:refresh")}</button>
+  <button class="knopf" data-a="neu">${icon("mdi:plus")}Fahrt</button>
+</div>
+${status}
+<div class="inhalt">${imPk ? geloeschtHtml(m) : m.ansicht === "monat" ? monatHtml(m) : listeHtml(m)}</div>
+</ha-card>`;
+}
+
+// Kurztext für „täglich“ mit abgewählten Wochentagen, z. B. „werktags“ oder „täglich außer So“ ("" = jeden Tag)
+export function taeglichText(f) {
+  const an = CODES.filter((c) => (f.tage || []).includes(c));
+  if (f.wdh !== "DAILY" || !an.length || an.length === 7) return "";
+  const n = Math.max(1, parseInt(f.intervall, 10) || 1);
+  return regelText(`FREQ=DAILY${n > 1 ? ";INTERVAL=" + n : ""};BYDAY=${an.join(",")}`);
+}
+
+export function wdhHtml(f, serieModus) {
+  const n = FREQ_NAMEN[f.wdh] || ["", "", ""];
+  const mt = monatlichTexte(f.datum || "2026-01-01");
+  let html = `<div class="abschnitt">Wiederholung</div>
+<div class="zeile"><label>Wiederholen</label><select data-f="wdh">
+  ${serieModus ? "" : opt("", "Nein", f.wdh)}${opt("DAILY", "Täglich", f.wdh)}${opt("WEEKLY", "Wöchentlich", f.wdh)}${opt("MONTHLY", "Monatlich", f.wdh)}${opt("YEARLY", "Jährlich", f.wdh)}
+</select></div>`;
+  if (!f.wdh) return html;
+  html += `<div class="zeile"><label>Alle</label><input type="number" inputmode="numeric" min="1" max="52" data-f="intervall" value="${esc(f.intervall)}" class="schmal"><span>${Number(f.intervall) === 1 ? n[2] : n[1]}</span></div>`;
+  if (f.wdh === "WEEKLY" || f.wdh === "DAILY") {
+    html += `<div class="zeile"><label>An</label><div class="chips">${CODES.map((c, i) =>
+      `<button data-a="wtag" data-v="${c}" class="${f.tage.includes(c) ? "an" : ""}">${WT[i]}</button>`).join("")}</div></div>`;
+  }
+  const tt = taeglichText(f);
+  if (tt) html += `<div class="info klein">Ergibt: ${esc(tt)}</div>`;
+  if (f.wdh === "MONTHLY") {
+    html += `<div class="zeile"><label>Monatlich</label><select data-f="monatlich">${opt("tag", mt.tag, f.monatlich)}${opt("wochentag", mt.wochentag, f.monatlich)}</select></div>`;
+  }
+  html += `<div class="zeile"><label>Endet</label><select data-f="ende">${opt("nie", "nie", f.ende)}${opt("datum", "am Datum", f.ende)}${opt("anzahl", "nach Anzahl", f.ende)}</select>`;
+  if (f.ende === "datum") html += `<input type="date" data-f="bis" value="${esc(f.bis)}">`;
+  if (f.ende === "anzahl") html += `<input type="number" inputmode="numeric" min="1" max="500" data-f="anzahl" value="${esc(f.anzahl)}" class="schmal"><span>Fahrten</span>`;
+  html += `</div>`;
+  return html;
+}
+
+export function dialogHtml(d, m) {
+  const f = d.f;
+  const ev = d.ev;
+  const busy = d.busy ? " disabled" : "";
+  const kopf = (titel) => `<div class="kopf"><h2>${esc(titel)}</h2><button class="icon" data-a="zu" title="Schließen"${busy}>${icon("mdi:close")}</button></div>`;
+  if (d.schritt === "loeschen") {
+    const was = `${ev.titel || "Fahrt"} am ${datumKurz(ev.datum)}${ev.ganztag ? "" : " " + ev.zeit}`;
+    const wahl = ev.serie
+      ? `<button class="btn" data-a="del" data-v="einzeln"${busy}>${icon("mdi:debug-step-over")} Nur diesen Termin (überspringen)</button>
+         <button class="btn" data-a="del" data-v="ab_hier"${busy}>${icon("mdi:arrow-collapse-right")} Diesen und alle folgenden</button>
+         <button class="btn rot" data-a="del" data-v="serie"${busy}>${icon("mdi:delete")} Ganze Serie löschen</button>`
+      : `<button class="btn rot" data-a="del" data-v="einzeln"${busy}>${icon("mdi:delete")} Ja, löschen</button>`;
+    return `${kopf(ev.serie ? "Serientermin löschen" : "Fahrt löschen")}
+<div class="inhalt"><p>${esc(was)}</p><div class="wahl">${wahl}</div>
+${m.pkAktiv ? `<div class="info klein">Gelöschte Fahrten lassen sich ${m.pkTage} Tage lang wiederherstellen (Papierkorb-Symbol oben in der Karte).</div>` : ""}${d.busy ? `<div class="info">Lösche …</div>` : ""}${d.fehler ? `<div class="fehler">${esc(d.fehler)}</div>` : ""}</div>
+<div class="fuss"><span class="spacer"></span><button class="btn" data-a="zurueck"${busy}>Zurück</button></div>`;
+  }
+  const neu = d.modus === "neu";
+  const serie = !neu && ev.serie;
+  const serieModus = serie && f.umfang === "serie";
+  const zeigeDatum = !serieModus;
+  const zeigeWdh = neu || !serie || serieModus;
+  const ziele = [];
+  for (let z = 20; z <= 100; z += 5) ziele.push(z);
+  if (f.ziel > 0 && !ziele.includes(Number(f.ziel))) ziele.push(Number(f.ziel));
+  const zielWahl = Number(f.ziel) === 0 ? 100 : Number(f.ziel); // ohne Angabe zählt als 100 %
+  ziele.sort((a, b) => a - b);
+  const regel = serie ? (ev.rrule ? regelText(ev.rrule, m.tz) : f.rruleOrig ? regelText(f.rruleOrig, m.tz) : "") : "";
+  let html = kopf(neu ? "Neue Fahrt" : "Fahrt bearbeiten");
+  html += `<div class="inhalt">`;
+  if (serie) {
+    html += `<div class="info">${icon("mdi:repeat")} Serie${regel ? ": " + esc(regel) : ""}${ev.rrule ? "" : " – dieser Termin wurde einzeln geändert"}</div>
+<div class="seg breit"><button data-a="umfang" data-v="einzeln" class="${f.umfang === "einzeln" ? "an" : ""}">Nur dieser Termin</button><button data-a="umfang" data-v="serie" class="${serieModus ? "an" : ""}">Ganze Serie</button></div>`;
+  }
+  if (m.cfg.personen.length) {
+    html += `<div class="zeile"><span class="lbl">Wer fährt?</span><div class="seg">${m.cfg.personen.map((p) =>
+      `<button data-a="person" data-v="${esc(p)}" class="${f.person === p ? "an" : ""}">${esc(p)}</button>`).join("")}</div></div>`;
+  }
+  const fz = m.fahrzeuge;
+  const laden = fahrzeugLaden(f.fahrzeug, fz);
+  if (fz.length > 1) {
+    html += `<div class="zeile"><span class="lbl">Fahrzeug</span><div class="seg">${fz.map((x) =>
+      `<button data-a="fahrzeug" data-v="${esc(x.name)}" class="${f.fahrzeug === x.name ? "an" : ""}">${esc(x.name)}</button>`).join("")}</div></div>`;
+  }
+  if (!laden) html += `<div class="info klein">${esc(m.cfg.hinweis_ohne_laden || `${f.fahrzeug}: keine Ladeplanung für diese Fahrt.`)}</div>`;
+  html += zeigeDatum
+    ? `<div class="zeile"><label>Datum</label><input type="date" data-f="datum" value="${esc(f.datum)}"><span class="klein">${f.datum ? esc(WT_LANG[dWt(f.datum)]) : ""}</span></div>${datumSchnellHtml(f, m)}`
+    : `<div class="zeile"><span class="lbl">Datum</span><span class="klein">bleibt bei jeder Fahrt der Serie</span></div>`;
+  html += `<label class="schalter"><input type="checkbox" data-f="ganztag"${f.ganztag ? " checked" : ""}><span>Ganztägig</span>${m.cfg.abfahrt_entity ? `<small>Abfahrt dann ${esc(m.abfahrtStd)} Uhr</small>` : ""}</label>`;
+  if (!f.ganztag) {
+    html += `<div class="zeile"><label>Abfahrt</label><input type="time" data-f="zeit" value="${esc(f.zeit)}"><label class="kurz">Dauer</label><input type="number" inputmode="decimal" min="0.25" max="24" step="0.25" data-f="dauerH" value="${esc(f.dauerH)}" class="schmal"><span>h</span></div>`;
+  }
+  if (laden) html += `<label class="schalter"><input type="checkbox" data-f="nichtLaden"${f.nichtLaden ? " checked" : ""}><span>Zuhause nur Sonne</span><small>${esc(m.cfg.hinweis_nur_sonne || NUR_SONNE_TEXT)}</small></label>`;
+  if (laden && !f.nichtLaden) {
+    html += `<div class="zeile"><label>Ladeziel</label><select data-f="ziel">${opt(-1, "Automatisch (nach Strecke)", zielWahl)}${ziele.map((z) => opt(z, z + "%", zielWahl)).join("")}</select></div>`;
+  }
+  html += `<div class="zeile"><label>Fahrziel</label><input class="voll" type="text" data-f="ort" value="${esc(f.ort)}" placeholder="Adresse, Ort oder Favorit" list="fk-orte" autocomplete="off"></div>`;
+  html += `<datalist id="fk-orte">${ortDatalist(d, m)}</datalist><div class="ortextra">${ortExtraHtml(d, m)}</div>`;
+  html += `<div class="zeile"><label>Notiz</label><input class="voll" type="text" data-f="notiz" value="${esc(f.notiz)}" placeholder="optional"></div>`;
+  if (f.zusatz) html += `<div class="zeile"><label>Im Titel</label><input class="voll" type="text" data-f="zusatz" value="${esc(f.zusatz)}"></div>`;
+  if (zeigeWdh) {
+    html += wdhHtml(f, serieModus);
+    if (serieModus) {
+      if (f.unbekannt) html += `<div class="info">Die Regel „${esc(regel)}“ hat Einstellungen, die das Formular nicht zeigt. Sie bleibt erhalten, solange du an der Wiederholung nichts änderst.</div>`;
+      html += `<div class="info">Ändern sich Uhrzeit, Dauer oder Wiederholung der ganzen Serie, setzt ${m.google ? "Google" : "der Kalender"} einzeln geänderte und übersprungene Termine zurück.</div>`;
+    }
+  }
+  html += `<div class="info klein">Titel im Kalender: <b class="vorschau">${esc(titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, m.fahrzeuge))}</b></div>`;
+  if (d.fehler) html += `<div class="fehler">${esc(d.fehler)}</div>`;
+  html += `</div><div class="fuss">
+  ${neu ? "" : `<button class="btn rot" data-a="loeschen"${busy}>${icon("mdi:delete")} Löschen</button>`}
+  <span class="spacer"></span>
+  <button class="btn" data-a="zu"${busy}>Abbrechen</button>
+  <button class="btn haupt" data-a="speichern"${busy}>${d.busy ? "Speichere …" : "Speichern"}</button>
+</div>`;
+  return html;
+}
+
+const KARTEN_CSS = `
+:host { display: block; }
+ha-card { padding: 12px 12px 10px; }
+.kopf { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.titel { font-size: 1.1em; font-weight: 500; width: 100%; }
+.spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--divider-color); border-radius: 18px; overflow: hidden; }
+.seg button { border: 0; background: none; color: var(--primary-text-color); padding: 6px 14px; font: inherit; cursor: pointer; }
+.seg button.an { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.knopf { display: inline-flex; align-items: center; gap: 2px; border: 0; border-radius: 18px; padding: 6px 14px 6px 10px; background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+.knopf ha-icon { --mdc-icon-size: 18px; }
+.zeitraum { font: inherit; font-size: .9em; color: var(--primary-text-color); background-color: var(--card-background-color, var(--ha-card-background, transparent)); border: 1px solid var(--divider-color); border-radius: 18px; padding: 5px 6px; cursor: pointer; }
+.zeitraum option { color: var(--primary-text-color); background-color: var(--card-background-color, var(--ha-card-background, #fff)); }
+.icon { border: 0; background: none; color: var(--secondary-text-color); padding: 6px; border-radius: 50%; cursor: pointer; display: inline-flex; }
+.icon.dreht ha-icon { animation: dreh 1s linear infinite; }
+@keyframes dreh { to { transform: rotate(360deg); } }
+.klein { font-size: .85em; }
+button.klein { border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); border-radius: 14px; padding: 3px 10px; font: inherit; font-size: .85em; cursor: pointer; }
+.status { font-size: .85em; margin: 8px 2px 0; }
+.status.ok { color: var(--success-color, #43a047); }
+.fehler { color: var(--error-color, #db4437); }
+.tag-kopf { margin: 14px 2px 4px; font-weight: 500; font-size: .9em; color: var(--secondary-text-color); }
+.tag-kopf.heute { color: var(--primary-color); }
+.ev { display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px 8px 10px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); margin: 4px 0; cursor: pointer; border-left: 4px solid var(--farbe); }
+.ev.ohne { border-left-style: dashed; }
+.ev.vorbei { opacity: .5; }
+.zeit { min-width: 3.2em; font-weight: 600; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.zeit .gt { font-weight: 400; font-size: .8em; color: var(--secondary-text-color); }
+.mitte { flex: 1; min-width: 0; }
+.z1 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wer { font-weight: 500; }
+.badge { font-size: .78em; padding: 1px 8px; border-radius: 10px; background: rgba(127,127,127,.18); white-space: nowrap; }
+.badge.ld { background: rgba(67,160,71,.2); }
+.badge.nl { background: rgba(251,140,0,.22); }
+.badge.as { background: rgba(121,85,72,.25); }
+.zusatz { font-size: .85em; color: var(--secondary-text-color); }
+.z2, .z3 { display: flex; align-items: center; gap: 4px; font-size: .85em; color: var(--secondary-text-color); margin-top: 2px; min-width: 0; }
+.z2 span, .z3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.z2 ha-icon { --mdc-icon-size: 15px; flex: none; }
+.nav { color: var(--primary-color); display: inline-flex; padding: 4px; }
+.leer { color: var(--secondary-text-color); padding: 18px 4px; text-align: center; line-height: 2.4; }
+.leer.klein { padding: 8px 4px; line-height: 1.4; }
+.mehr { display: flex; align-items: center; gap: 4px; margin: 10px auto 2px; background: none; border: 1px solid var(--divider-color); color: var(--primary-text-color); border-radius: 16px; padding: 6px 14px; font: inherit; font-size: .9em; cursor: pointer; }
+.mehr ha-icon { --mdc-icon-size: 18px; }
+.mkopf { display: flex; align-items: center; gap: 4px; margin: 10px 0 6px; }
+.mname { font-weight: 500; min-width: 9em; text-align: center; }
+.raster { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.wt { text-align: center; font-size: .72em; color: var(--secondary-text-color); padding: 2px 0; }
+.zelle { min-height: 56px; border: 0; background: rgba(127,127,127,.07); border-radius: 6px; padding: 2px; font: inherit; color: var(--primary-text-color); cursor: pointer; display: flex; flex-direction: column; align-items: stretch; gap: 2px; overflow: hidden; }
+.zelle.fremd { opacity: .4; }
+.zelle.wahl { box-shadow: inset 0 0 0 2px var(--primary-color); }
+.nr { font-size: .78em; width: 1.7em; height: 1.7em; display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; }
+.zelle.heute .nr { background: var(--primary-color); color: var(--text-primary-color, #fff); border-radius: 50%; }
+.chip { font-size: .64em; line-height: 1.35; border-radius: 4px; padding: 0 2px; background: var(--farbe); color: #fff; white-space: nowrap; overflow: hidden; text-align: center; }
+.chip.nl { background: transparent; color: var(--primary-text-color); box-shadow: inset 0 0 0 1px var(--farbe); }
+.plus { font-size: .64em; color: var(--secondary-text-color); text-align: center; }
+ha-icon { --mdc-icon-size: 20px; }
+.icon.pk { position: relative; }
+.icon.pk.an { color: var(--primary-color); }
+.zahl { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--primary-color); color: var(--text-primary-color, #fff); font-size: 10px; line-height: 16px; text-align: center; font-weight: 600; }
+.pk-kopf { display: flex; align-items: center; gap: 6px; font-size: .85em; color: var(--secondary-text-color); margin: 10px 2px 6px; }
+.pk-kopf ha-icon { --mdc-icon-size: 18px; flex: none; }
+.ev.pk { cursor: default; align-items: center; }
+.knopf.wh { flex: none; font-size: .85em; padding: 6px 12px 6px 8px; }
+.knopf[disabled], button.klein[disabled] { opacity: .5; cursor: default; }
+.status button.klein { margin-left: 6px; }
+`;
+
+const DIALOG_CSS = `
+.hg { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 10000; display: flex; align-items: flex-end; justify-content: center; }
+@media (min-width: 600px) { .hg { align-items: center; } }
+.box { background: var(--card-background-color, var(--ha-card-background, #fff)); color: var(--primary-text-color, #212121); width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; border-radius: 16px 16px 0 0; box-shadow: 0 8px 30px rgba(0,0,0,.35); font-family: var(--ha-font-family-body, Roboto, Noto, sans-serif); font-size: 15px; -webkit-overflow-scrolling: touch; }
+@media (min-width: 600px) { .box { border-radius: 16px; } }
+.kopf { position: sticky; top: 0; background: var(--card-background-color, var(--ha-card-background, #fff)); display: flex; align-items: center; padding: 14px 12px 6px 16px; gap: 8px; z-index: 2; }
+.kopf h2 { margin: 0; font-size: 1.15em; font-weight: 500; flex: 1; }
+.inhalt { padding: 0 16px 8px; }
+.zeile { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.zeile > label, .lbl { min-width: 5.6em; color: var(--secondary-text-color); font-size: .9em; }
+.zeile > label.kurz { min-width: 0; margin-left: 6px; }
+.zeile.rechts { justify-content: flex-end; margin-top: -4px; }
+input, select { font: inherit; font-size: 16px; color: var(--primary-text-color); background: var(--input-fill-color, rgba(127,127,127,.1)); border: 1px solid var(--divider-color, rgba(127,127,127,.3)); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+input[type=checkbox] { width: 20px; height: 20px; padding: 0; accent-color: var(--primary-color); flex: none; }
+.voll { flex: 1; }
+.schmal { width: 5em; }
+.schalter { display: flex; align-items: center; gap: 10px; margin: 12px 0; cursor: pointer; flex-wrap: wrap; }
+.schalter small { color: var(--secondary-text-color); font-size: .8em; flex-basis: 100%; margin-left: 30px; margin-top: -6px; }
+.seg { display: inline-flex; border: 1px solid var(--divider-color, rgba(127,127,127,.3)); border-radius: 18px; overflow: hidden; }
+.seg.breit { display: flex; margin: 8px 0 4px; }
+.seg.breit button { flex: 1; }
+.seg button { border: 0; background: none; color: var(--primary-text-color); padding: 7px 14px; font: inherit; cursor: pointer; }
+.seg button.an { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.chips button { min-width: 2.6em; padding: 6px 0; border-radius: 16px; border: 1px solid var(--divider-color, rgba(127,127,127,.3)); background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; }
+.chips button.an { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+.abschnitt { margin: 16px 0 4px; font-weight: 500; font-size: .9em; color: var(--primary-color); border-top: 1px solid var(--divider-color, rgba(127,127,127,.3)); padding-top: 12px; }
+.info { display: flex; align-items: center; gap: 6px; font-size: .85em; color: var(--secondary-text-color); background: rgba(127,127,127,.09); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.info ha-icon { --mdc-icon-size: 18px; flex: none; }
+.info.klein { display: block; }
+.klein { font-size: .85em; color: var(--secondary-text-color); }
+.fehler { color: var(--error-color, #db4437); font-size: .9em; margin: 8px 0; }
+.fuss { position: sticky; bottom: 0; background: var(--card-background-color, var(--ha-card-background, #fff)); display: flex; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.3)); align-items: center; }
+.spacer { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 18px; padding: 8px 16px; font: inherit; cursor: pointer; background: rgba(127,127,127,.15); color: var(--primary-text-color); }
+.btn ha-icon { --mdc-icon-size: 18px; }
+.btn.haupt { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.btn.rot { color: var(--error-color, #db4437); }
+.btn[disabled], .icon[disabled] { opacity: .5; cursor: default; }
+.icon { border: 0; background: none; color: var(--secondary-text-color); padding: 6px; border-radius: 50%; cursor: pointer; display: inline-flex; }
+.wahl { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.wahl .btn { padding: 12px 16px; border-radius: 12px; }
+a { color: var(--primary-color); display: inline-flex; align-items: center; gap: 4px; }
+a ha-icon { --mdc-icon-size: 18px; }
+p { margin: 8px 0; }
+.orte { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: -4px 0 8px; }
+.olbl { color: var(--secondary-text-color); display: inline-flex; min-width: 1.4em; }
+.olbl ha-icon { --mdc-icon-size: 18px; }
+.ort { display: inline-block; max-width: 14em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid var(--divider-color, rgba(127,127,127,.3)); border-radius: 16px; padding: 5px 12px; background: none; color: var(--primary-text-color); font: inherit; font-size: .9em; line-height: 1.3; cursor: pointer; }
+.ort.leise { color: var(--secondary-text-color); }
+.ort.an { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+.ort.weg { color: var(--error-color, #db4437); border-color: var(--error-color, #db4437); }
+.ort ha-icon { --mdc-icon-size: 16px; vertical-align: -3px; }
+.ort[disabled] { opacity: .5; cursor: default; }
+.btn.mini { padding: 5px 12px; font-size: .9em; }
+.zeile.schnell { margin-top: -4px; }
+.zeile.schnell .seg button { padding: 6px 16px; }
+.zeile.rechts { gap: 14px; }
+`;
+
+// Merkzettel im Browser (Ansicht, Zeitraum, zuletzt gewählte Person); liest auch die Schlüssel der früheren Karte
+function merken(k, v) {
+  try { localStorage.setItem("fk_" + k, v); } catch (e) { /* egal */ }
+}
+function gemerkt(k) {
+  try { return localStorage.getItem("fk_" + k) ?? localStorage.getItem("mgfk_" + k) ?? ""; } catch (e) { return ""; }
+}
+
+// ---------- Karte ----------
+
+if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" && !customElements.get("fahrten-kalender")) {
+  class FahrtenKalender extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this._events = [];
+      this._ladeNr = 0;
+      this._laedt = false;
+      this._fehler = "";
+      this._meldung = "";
+      this._meldungFehler = false;
+      this._rueckId = "";
+      this._pkBusy = "";
+      this._dlg = null;
+      this._dlgHost = null;
+      this._int = null;
+      this._intFehler = "";
+      this._intZeit = 0;
+      this._fahrzeuge = fahrzeugeAus([]);
+      this.shadowRoot.addEventListener("click", (e) => this._klick(e));
+      this.shadowRoot.addEventListener("change", (e) => this._aenderung(e));
+      this.shadowRoot.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && e.target && e.target.dataset && e.target.dataset.a === "ev") {
+          e.preventDefault();
+          this._klick(e);
+        }
+      });
+    }
+
+    static getStubConfig() {
+      return {};
+    }
+
+    setConfig(config) {
+      const cfg = { ...STANDARD, ...(config || {}) };
+      if (cfg.entity && !String(cfg.entity).startsWith("calendar.")) {
+        throw new Error("entity muss eine Kalender-Entität sein (calendar.…) – oder weglassen, dann gilt der Kalender der Integration");
+      }
+      cfg.personen = Array.isArray(cfg.personen) ? cfg.personen.map(String).filter(Boolean) : [];
+      cfg.tage = Math.max(1, parseInt(cfg.tage, 10) || 10);
+      this._cfgRoh = cfg;
+      this._cfg = this._cfgMitIntegration();
+      if (!this._tage) {
+        const t = parseInt(gemerkt("tage"), 10) || 0;
+        this._tage = t > 0 && t <= 366 ? t : cfg.tage;
+      }
+      if (!this._ansicht) {
+        const gespeichert = gemerkt("ansicht");
+        this._ansicht = gespeichert === "monat" || gespeichert === "liste" ? gespeichert : cfg.ansicht === "monat" ? "monat" : "liste";
+      }
+      if (this._hass && this._monat) this._render();
+    }
+
+    // Karten-Einstellungen, ergänzt um Kalender, Personen und Entitäten aus der Integration
+    _cfgMitIntegration() {
+      const c = { ...this._cfgRoh };
+      const i = this._int || {};
+      if (!c.entity) c.entity = i.kalender || "";
+      if (!c.personen.length) c.personen = Array.isArray(i.personen) ? i.personen.map(String) : [];
+      const e = i.entitaeten || {};
+      c.papierkorb_entity = c.papierkorb_entity || e.papierkorb || STANDARD_ENTITAETEN.papierkorb;
+      c.favoriten_entity = c.favoriten_entity || e.favoriten || STANDARD_ENTITAETEN.favoriten;
+      return c;
+    }
+
+    async _einstellungen(immer) {
+      if (!this._hass || (!immer && this._int && Date.now() - this._intZeit < 5 * 60 * 1000)) return;
+      try {
+        this._int = await this._hass.callWS({ type: `${DOMAIN}/einstellungen` });
+        this._intFehler = "";
+      } catch (err) {
+        this._intFehler = "Die Integration „Fahrten-Kalender“ ist nicht eingerichtet (Einstellungen → Geräte & Dienste).";
+      }
+      this._intZeit = Date.now();
+      this._fahrzeuge = fahrzeugeAus(this._int && this._int.fahrzeuge);
+      this._cfg = this._cfgMitIntegration();
+    }
+
+    _dienstName(kurz) {
+      return `${DOMAIN}.${kurz}`;
+    }
+
+    set hass(hass) {
+      if (!this._cfg) {
+        this._hass = hass;
+        return;
+      }
+      const erst = !this._monat;
+      this._hass = hass;
+      const st = this._cfg.signatur_entity ? hass.states[this._cfg.signatur_entity] : null;
+      const sig = st && st.attributes ? st.attributes.signatur : undefined;
+      const fs = hass.states[this._cfg.favoriten_entity];
+      const fz = fs ? fs.last_updated : "";
+      const ps = hass.states[this._cfg.papierkorb_entity];
+      const pz = ps ? ps.last_updated : "";
+      const pg = ps && ps.attributes ? ps.attributes.geaendert : undefined;
+      if (erst) {
+        this._favZeit = fz;
+        this._pkZeit = pz;
+        this._sig = sig;
+        this._pg = pg;
+        const h = this._heute().datum;
+        this._monat = h.slice(0, 8) + "01";
+        this._tag = h;
+        this._render();
+        this._laden();
+        return;
+      }
+      // Kalender geändert (eigener Signatur-Sensor) oder Fahrt über die Integration geändert – auch auf anderen Geräten
+      const neuSig = sig !== undefined && sig !== this._sig;
+      const neuPg = pg !== undefined && pg !== this._pg;
+      if (neuSig || neuPg) {
+        this._sig = sig;
+        this._pg = pg;
+        clearTimeout(this._sigTimer);
+        this._sigTimer = setTimeout(() => this._laden(), 800);
+      }
+      if (fz !== this._favZeit) {
+        this._favZeit = fz;
+        this._render();
+      }
+      if (pz !== this._pkZeit) {
+        this._pkZeit = pz;
+        // Papierkorb leer geworden (alles wiederhergestellt oder abgelaufen): zurück zur vorigen Ansicht
+        if (this._ansicht === "geloescht" && !papierkorbAus(ps).length) this._ansicht = this._ansichtVorher || "liste";
+        this._render();
+      }
+    }
+
+    getCardSize() {
+      return 8;
+    }
+
+    getGridOptions() {
+      return { columns: 12, min_columns: 6 };
+    }
+
+    connectedCallback() {
+      clearInterval(this._intervall);
+      this._intervall = setInterval(() => this._laden(), 10 * 60 * 1000);
+      this._sichtbar = () => { if (document.visibilityState === "visible" && this._hass) this._laden(); };
+      document.addEventListener("visibilitychange", this._sichtbar);
+      if (this._hass && this._geladen) this._laden();
+    }
+
+    disconnectedCallback() {
+      clearInterval(this._intervall);
+      clearTimeout(this._sigTimer);
+      clearTimeout(this._meldungTimer);
+      if (this._sichtbar) document.removeEventListener("visibilitychange", this._sichtbar);
+      this._dialogZu();
+    }
+
+    // ---- Daten ----
+
+    _tz() {
+      return (this._hass && this._hass.config && this._hass.config.time_zone) || undefined;
+    }
+
+    _heute() {
+      return jetztIn(this._tz());
+    }
+
+    _bereich() {
+      const h = this._heute().datum;
+      if (this._ansicht === "monat") {
+        const raster = monatsRaster(this._monat);
+        return [raster[0], dAdd(raster[raster.length - 1], 1)];
+      }
+      return [h, dAdd(h, this._tage + 1)];
+    }
+
+    async _laden() {
+      if (!this._hass) return;
+      const nr = ++this._ladeNr;
+      this._laedt = true;
+      this._render();
+      await this._einstellungen(false);
+      if (nr !== this._ladeNr) return;
+      if (!this._cfg.entity) {
+        this._fehler = this._intFehler || "Kein Kalender – bitte die Integration „Fahrten-Kalender“ einrichten oder entity angeben.";
+        this._laedt = false;
+        this._render();
+        return;
+      }
+      const [von, bis] = this._bereich();
+      const start = new Date(Date.parse(von + "T00:00:00Z") - 14 * 3600e3).toISOString();
+      const ende = new Date(Date.parse(bis + "T00:00:00Z") + 14 * 3600e3).toISOString();
+      try {
+        const roh = await this._hass.callApi("GET", `calendars/${this._cfg.entity}?start=${encodeURIComponent(start)}&end=${encodeURIComponent(ende)}`);
+        if (nr !== this._ladeNr) return;
+        this._events = (Array.isArray(roh) ? roh : [])
+          .map((x) => eventAufbereiten(x, this._fahrzeuge))
+          .filter((e) => e.datum)
+          .sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0));
+        this._fehler = "";
+        this._geladen = true;
+      } catch (err) {
+        if (nr !== this._ladeNr) return;
+        this._fehler = "Kalender nicht erreichbar: " + ((err && (err.body && err.body.message)) || (err && err.message) || String(err));
+      }
+      this._laedt = false;
+      this._render();
+    }
+
+    _abfahrtStd() {
+      const st = this._cfg.abfahrt_entity && this._hass && this._hass.states[this._cfg.abfahrt_entity];
+      if (st && /^\d{2}:\d{2}/.test(st.state)) return st.state.slice(0, 5);
+      const a = String(this._cfg.abfahrt || "");
+      return /^\d{1,2}:\d{2}/.test(a) ? a.padStart(5, "0").slice(0, 5) : "07:00";
+    }
+
+    _modell() {
+      const pk = this._hass && this._hass.states[this._cfg.papierkorb_entity];
+      const routen = this._cfg.routen_entity || this._cfg.favoriten_entity;
+      return {
+        cfg: this._cfg,
+        tz: this._tz(),
+        heute: this._heute(),
+        jetztMs: Date.now(),
+        events: this._events,
+        ansicht: this._ansicht,
+        monat: this._monat,
+        tag: this._tag,
+        tage: this._tage,
+        laedt: this._laedt,
+        fehler: this._fehler,
+        meldung: this._meldung,
+        abfahrtStd: this._abfahrtStd(),
+        fahrzeuge: this._fahrzeuge,
+        mehrereLadend: this._fahrzeuge.filter((x) => x.laden).length > 1,
+        google: !!(this._int && this._int.google),
+        favoriten: favoritenAus(this._hass && this._hass.states[this._cfg.favoriten_entity]),
+        routenSt: this._hass && this._hass.states[routen],
+        papierkorb: papierkorbAus(pk),
+        pkAktiv: !!pk,
+        pkTage: papierkorbTage(pk),
+        pkBusy: this._pkBusy,
+        rueckId: this._rueckId,
+        meldungFehler: this._meldungFehler,
+        ansichtVorher: this._ansichtVorher,
+      };
+    }
+
+    _render() {
+      if (!this._cfg || !this._hass) return;
+      this.style.colorScheme = this._hass.themes && this._hass.themes.darkMode ? "dark" : "light";
+      this.shadowRoot.innerHTML = `<style>${KARTEN_CSS}</style>${karteHtml(this._modell())}`;
+    }
+
+    // Meldung oben in der Karte; opt.rueck = Papierkorb-Eintrag für „Rückgängig“, opt.fehler = rot
+    _melden(text, opt = {}) {
+      this._meldung = text;
+      this._meldungFehler = !!opt.fehler;
+      this._rueckId = opt.rueck || "";
+      clearTimeout(this._meldungTimer);
+      this._meldungTimer = setTimeout(() => {
+        this._meldung = "";
+        this._meldungFehler = false;
+        this._rueckId = "";
+        this._render();
+      }, opt.rueck ? 15000 : opt.fehler ? 10000 : 6000);
+      this._render();
+    }
+
+    // ---- Klicks in der Karte ----
+
+    _klick(e) {
+      const el = e.composedPath().find((x) => x && x.dataset && x.dataset.a);
+      if (!el) return;
+      const a = el.dataset.a;
+      const v = el.dataset.v;
+      if (a === "link") return; // Route in Google Maps: Link normal öffnen
+      if (a === "ansicht" && v === "geloescht") {
+        if (this._ansicht !== "geloescht") this._ansichtVorher = this._ansicht;
+        this._ansicht = "geloescht";
+        this._render();
+      } else if (a === "wiederher") {
+        this._wiederherstellen(v);
+      } else if (a === "ansicht") {
+        this._ansicht = v;
+        merken("ansicht", v);
+        this._render();
+        this._laden();
+      } else if (a === "laden") {
+        this._aktualisieren();
+      } else if (a === "neu") {
+        this._dialogNeu(v);
+      } else if (a === "mehr") {
+        this._setTage(parseInt(v, 10));
+      } else if (a === "monat") {
+        const n = parseInt(v, 10);
+        if (n === 0) {
+          const h = this._heute().datum;
+          this._monat = h.slice(0, 8) + "01";
+          this._tag = h;
+        } else {
+          this._monat = monatPlus(this._monat, n);
+          this._tag = this._monat;
+          const h = this._heute().datum;
+          if (h.slice(0, 7) === this._monat.slice(0, 7)) this._tag = h;
+        }
+        this._render();
+        this._laden();
+      } else if (a === "tag") {
+        this._tag = v;
+        if (v.slice(0, 7) !== this._monat.slice(0, 7)) {
+          this._monat = v.slice(0, 8) + "01";
+          this._render();
+          this._laden();
+        } else {
+          this._render();
+        }
+      } else if (a === "ev") {
+        const ev = this._events.find((x) => x.key === el.dataset.k);
+        if (ev) this._dialogBearbeiten(ev);
+      }
+    }
+
+    _aenderung(e) {
+      const el = e.composedPath().find((x) => x && x.dataset && x.dataset.z);
+      if (el && el.dataset.z === "tage") this._setTage(parseInt(el.value, 10));
+    }
+
+    _setTage(t) {
+      if (!(t > 0)) return;
+      this._tage = t;
+      merken("tage", String(t));
+      this._render();
+      this._laden();
+    }
+
+    // ⟳: Termine sofort neu abholen (Standard: fahrtenkalender.neu_laden), dann neu anzeigen
+    async _aktualisieren() {
+      const dienst = this._cfg.aktualisieren_dienst;
+      if (dienst && String(dienst).includes(".")) {
+        const [domain, service] = String(dienst).split(".");
+        this._laedt = true;
+        this._render();
+        try {
+          await this._hass.callService(domain, service, {});
+        } catch (err) {
+          /* trotzdem neu laden */
+        }
+      }
+      await this._einstellungen(true);
+      this._laden();
+    }
+
+    // ---- Dialog ----
+
+    // Vorgabe fürs Ladeziel neuer Fahrten (Karten-Option ladeziel_standard, sonst 100 %); strecke = Automatisch (nach Strecke)
+    _ladezielStandard() {
+      const s = String(this._cfg.ladeziel_standard ?? 100).trim().toLowerCase();
+      if (["strecke", "auto", "automatisch", "0", "-1"].includes(s)) return -1;
+      const z = parseInt(s, 10);
+      return Number.isFinite(z) && z >= 20 && z <= 100 ? Math.round(z / 5) * 5 : 100;
+    }
+
+    _letztePerson() {
+      const p = gemerkt("person");
+      return this._cfg.personen.includes(p) ? p : this._cfg.personen[0] || "";
+    }
+
+    _dialogNeu(datum) {
+      const m = this._modell();
+      const h = m.heute;
+      // Neue Fahrt beginnt mit heute (oder dem angetippten Tag). Ist die übliche Abfahrt heute schon vorbei:
+      // nächste Viertelstunde in mindestens 15 min – kurz vor Mitternacht morgen zur üblichen Zeit.
+      let d = datum && datum >= h.datum ? datum : h.datum;
+      let zeit = zeitFuerTag(d, m.abfahrtStd, h);
+      if (d === h.datum && zeit <= h.zeit) {
+        d = dAdd(d, 1);
+        zeit = m.abfahrtStd;
+      }
+      this._dlg = {
+        modus: "neu",
+        schritt: "form",
+        ev: null,
+        busy: false,
+        fehler: "",
+        f: {
+          person: this._letztePerson(), fahrzeug: this._fahrzeuge[0].name, datum: d, zeit, ganztag: false, dauerH: 2, nichtLaden: false,
+          ziel: this._ladezielStandard(), ort: "", notiz: "", zusatz: "",
+          wdh: "", intervall: 1, tage: [], monatlich: "tag", ende: "nie", bis: dAdd(d, 91), anzahl: 10,
+          umfang: "einzeln", wdhGeaendert: false, unbekannt: false, rruleOrig: "",
+        },
+      };
+      this._dialogZeigen();
+    }
+
+    _dialogBearbeiten(ev) {
+      let rrule = ev.rrule;
+      if (!rrule && ev.serie) {
+        const andere = this._events.find((x) => x.uid === ev.uid && x.rrule);
+        rrule = andere ? andere.rrule : "";
+      }
+      const r = regelLesen(rrule, this._tz());
+      const m = this._modell();
+      this._dlg = {
+        modus: "bearbeiten",
+        schritt: "form",
+        ev,
+        busy: false,
+        fehler: "",
+        f: {
+          person: this._cfg.personen.includes(ev.person) ? ev.person : ev.person || this._cfg.personen[0] || "",
+          fahrzeug: this._fahrzeuge.some((x) => x.name === ev.fahrzeug) ? ev.fahrzeug : this._fahrzeuge[0].name,
+          datum: ev.datum, zeit: ev.zeit || m.abfahrtStd, ganztag: ev.ganztag,
+          dauerH: Math.round((ev.dauerMin / 60) * 100) / 100, nichtLaden: ev.nichtLaden,
+          ziel: ev.nichtLaden ? 0 : ev.ziel, ort: ev.ort, notiz: ev.notiz, zusatz: ev.zusatz,
+          wdh: r.wdh, intervall: r.intervall, tage: r.tage, monatlich: r.monatlich, ende: r.ende,
+          bis: r.bis || dAdd(ev.datum, 91), anzahl: r.anzahl,
+          umfang: "einzeln", wdhGeaendert: false, unbekannt: r.unbekannt, rruleOrig: rrule,
+        },
+      };
+      if (ev.person && !this._cfg.personen.includes(ev.person)) this._dlg.extraPerson = ev.person;
+      this._dialogZeigen();
+    }
+
+    _dialogZeigen() {
+      if (!this._dlgHost) {
+        const host = document.createElement("div");
+        host.setAttribute("data-fk", "dialog");
+        const root = host.attachShadow({ mode: "open" });
+        root.addEventListener("click", (e) => this._dlgKlick(e));
+        root.addEventListener("change", (e) => this._dlgFeld(e, true));
+        root.addEventListener("input", (e) => this._dlgFeld(e, false));
+        root.addEventListener("keydown", (e) => {
+          const el = e.composedPath()[0];
+          if (e.key === "Enter" && el && el.dataset && el.dataset.f === "favName") { e.preventDefault(); this._favSpeichern(); }
+        });
+        this._esc = (e) => { if (e.key === "Escape" && this._dlg && !this._dlg.busy) this._dialogZu(); };
+        document.addEventListener("keydown", this._esc);
+        document.body.appendChild(host);
+        this._dlgHost = host;
+      }
+      this._dialogRender(true);
+    }
+
+    _dialogRender(oben) {
+      if (!this._dlgHost || !this._dlg) return;
+      const root = this._dlgHost.shadowRoot;
+      const alteBox = root.querySelector(".box");
+      const scroll = alteBox && !oben ? alteBox.scrollTop : 0;
+      const m = this._modell();
+      if (this._dlg.extraPerson && !m.cfg.personen.includes(this._dlg.extraPerson)) {
+        m.cfg = { ...m.cfg, personen: [...m.cfg.personen, this._dlg.extraPerson] };
+      }
+      // Datums- und Zeitauswahl passend zum hellen oder dunklen Design von Home Assistant
+      this._dlgHost.style.colorScheme = this._hass.themes && this._hass.themes.darkMode ? "dark" : "light";
+      root.innerHTML = `<style>${DIALOG_CSS}</style><div class="hg"><div class="box" role="dialog" aria-modal="true">${dialogHtml(this._dlg, m)}</div></div>`;
+      const box = root.querySelector(".box");
+      if (box) box.scrollTop = scroll;
+      if (this._dlg.fokus) {
+        const el = root.querySelector(`[data-f="${this._dlg.fokus}"]`);
+        this._dlg.fokus = "";
+        if (el) { el.focus(); if (el.select) el.select(); }
+      }
+    }
+
+    _dialogZu() {
+      if (this._dlgHost) {
+        this._dlgHost.remove();
+        this._dlgHost = null;
+      }
+      if (this._esc) document.removeEventListener("keydown", this._esc);
+      this._esc = null;
+      this._dlg = null;
+    }
+
+    _dlgFeld(e, geaendert) {
+      const el = e.composedPath().find((x) => x && x.dataset && x.dataset.f);
+      if (!el || !this._dlg) return;
+      const f = this._dlg.f;
+      const k = el.dataset.f;
+      const wert = el.type === "checkbox" ? el.checked : el.value;
+      f[k] = wert;
+      // neue Fahrt heute: Abfahrt, die schon vorbei ist, auf die nächste sinnvolle Uhrzeit setzen
+      if (k === "datum" && geaendert && this._dlg.modus === "neu" && !f.ganztag) f.zeit = zeitFuerTag(f.datum, f.zeit, this._heute());
+      if (["wdh", "intervall", "monatlich", "ende", "bis", "anzahl"].includes(k)) f.wdhGeaendert = true;
+      // Wochentage vorbelegen: wöchentlich = Wochentag des Datums, täglich = alle 7 Tage
+      if (k === "wdh" && wert === "WEEKLY" && (!f.tage.length || f.tage.length === 7) && f.datum) f.tage = [CODES[dWt(f.datum)]];
+      if (k === "wdh" && wert === "DAILY") f.tage = [...CODES];
+      if (k === "ziel") f.ziel = parseInt(wert, 10) || 0;
+      if (k === "person" || k === "zusatz" || k === "ziel" || k === "nichtLaden") this._vorschau();
+      if (k === "ort") this._ortAnzeige();
+      // Felder, die andere Felder ein- oder ausblenden: neu zeichnen (beim Tippen in Textfeldern nicht)
+      if (geaendert && ["ganztag", "nichtLaden", "wdh", "ende", "datum", "intervall", "ziel", "monatlich"].includes(k)) this._dialogRender(false);
+    }
+
+    _vorschau() {
+      if (!this._dlgHost || !this._dlg) return;
+      const f = this._dlg.f;
+      const el = this._dlgHost.shadowRoot.querySelector(".vorschau");
+      if (el) el.textContent = titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, this._fahrzeuge);
+    }
+
+    _ortAnzeige() {
+      if (!this._dlgHost || !this._dlg) return;
+      const el = this._dlgHost.shadowRoot.querySelector(".ortextra");
+      if (el) el.innerHTML = ortExtraHtml(this._dlg, this._modell());
+    }
+
+    _dlgKlick(e) {
+      const el = e.composedPath().find((x) => x && x.dataset && x.dataset.a);
+      if (!el || !this._dlg) return;
+      const d = this._dlg;
+      const f = d.f;
+      const a = el.dataset.a;
+      const v = el.dataset.v;
+      if (d.busy && a !== "link") return;
+      if (a === "zu") this._dialogZu();
+      else if (a === "person") { f.person = v; this._dialogRender(false); }
+      else if (a === "fahrzeug") { f.fahrzeug = this._fahrzeuge.some((x) => x.name === v) ? v : this._fahrzeuge[0].name; this._dialogRender(false); }
+      else if (a === "umfang") { f.umfang = v; d.fehler = ""; this._dialogRender(false); }
+      else if (a === "datumSchnell") {
+        const h = this._heute();
+        f.datum = dAdd(h.datum, parseInt(v, 10) || 0);
+        if (d.modus === "neu" && !f.ganztag) f.zeit = zeitFuerTag(f.datum, f.zeit, h);
+        d.fehler = "";
+        this._dialogRender(false);
+      }
+      else if (a === "wtag") {
+        const tage = f.tage.includes(v) ? f.tage.filter((x) => x !== v) : CODES.filter((c) => c === v || f.tage.includes(c));
+        if (tage.length || f.wdh !== "DAILY") { // täglich: mindestens ein Tag bleibt angehakt
+          f.tage = tage;
+          f.wdhGeaendert = true;
+        }
+        this._dialogRender(false);
+      } else if (a === "speichern") this._speichern();
+      else if (a === "loeschen") { d.schritt = "loeschen"; d.fehler = ""; this._dialogRender(true); }
+      else if (a === "zurueck") { d.schritt = "form"; d.fehler = ""; this._dialogRender(true); }
+      else if (a === "del") this._loeschen(v);
+      else if (a === "ortWahl") { f.ort = v; d.favForm = false; d.favFehler = ""; this._dialogRender(false); }
+      else if (a === "favNeu") { d.favForm = true; d.favFehler = ""; f.favName = ortKurz(f.ort, 40).replace(/…$/, ""); d.fokus = "favName"; this._dialogRender(false); }
+      else if (a === "favAbbr") { d.favForm = false; d.favFehler = ""; this._dialogRender(false); }
+      else if (a === "favEdit") { d.favEdit = !d.favEdit; d.favForm = false; d.favFehler = ""; this._dialogRender(false); }
+      else if (a === "favSpeichern") this._favSpeichern();
+      else if (a === "favWeg") this._favLoeschen(v);
+    }
+
+    async _dienst(name, daten) {
+      const [domain, service] = String(name).split(".");
+      const res = await this._hass.callWS({ type: "call_service", domain, service, service_data: daten, return_response: true });
+      return (res && res.response) || {};
+    }
+
+    async _favAufruf(dienst, daten) {
+      const d = this._dlg;
+      if (!d || d.favBusy) return false;
+      d.favBusy = true;
+      d.favFehler = "";
+      this._dialogRender(false);
+      let ok = false;
+      try {
+        const r = await this._dienst(dienst, daten);
+        if (Array.isArray(r.liste)) d.favListe = favoritenAus({ attributes: { liste: r.liste } });
+        if (r.ok === false) d.favFehler = r.fehler || "Das hat nicht geklappt.";
+        else ok = true;
+      } catch (err) {
+        d.favFehler = "Das hat nicht geklappt: " + (err && err.message ? err.message : String(err));
+      }
+      d.favBusy = false;
+      if (this._dlg !== d) return false;
+      if (ok) d.favForm = false;
+      this._dialogRender(false);
+      return ok;
+    }
+
+    _favSpeichern() {
+      const d = this._dlg;
+      if (!d) return;
+      const name = String(d.f.favName || "").trim();
+      const ort = String(d.f.ort || "").trim();
+      if (!ort) { d.favFehler = "Bitte zuerst ein Fahrziel eintragen."; this._dialogRender(false); return; }
+      if (!name) { d.favFehler = "Bitte einen kurzen Namen eingeben."; d.fokus = "favName"; this._dialogRender(false); return; }
+      this._favAufruf(this._dienstName("favorit_speichern"), { name, ort });
+    }
+
+    _favLoeschen(name) {
+      if (name) this._favAufruf(this._dienstName("favorit_loeschen"), { name });
+    }
+
+    _nachAenderung(text, opt) {
+      this._dialogZu();
+      this._melden(text, opt);
+      this._laden();
+      setTimeout(() => this._laden(), 4000);
+    }
+
+    async _speichern() {
+      const d = this._dlg;
+      const f = d.f;
+      const neu = d.modus === "neu";
+      const serie = !neu && d.ev.serie;
+      const serieModus = serie && f.umfang === "serie";
+      if (!serieModus && !/^\d{4}-\d{2}-\d{2}$/.test(String(f.datum || ""))) { d.fehler = "Bitte ein Datum wählen."; this._dialogRender(false); return; }
+      if (!f.ganztag && !/^\d{2}:\d{2}/.test(String(f.zeit || ""))) { d.fehler = "Bitte eine Abfahrtszeit wählen."; this._dialogRender(false); return; }
+      const dauerH = parseFloat(String(f.dauerH).replace(",", "."));
+      const laden = fahrzeugLaden(f.fahrzeug, this._fahrzeuge);
+      const daten = {
+        person: f.person,
+        fahrzeug: f.fahrzeug,
+        zusatz: f.zusatz || "",
+        datum: f.datum,
+        zeit: String(f.zeit || "07:00").slice(0, 5),
+        ganztag: !!f.ganztag,
+        dauer: Math.max(15, Math.round((Number.isFinite(dauerH) && dauerH > 0 ? dauerH : 2) * 60)),
+        nicht_laden: laden && !!f.nichtLaden,
+        ziel: !laden || f.nichtLaden ? 0 : parseInt(f.ziel, 10) || 0,
+        ort: ortFuerTermin(f.ort, d.favListe || this._modell().favoriten),
+        notiz: String(f.notiz || "").trim(),
+      };
+      if (!neu) {
+        daten.uid = d.ev.uid;
+        daten.recurrence_id = d.ev.rid;
+        daten.umfang = serie ? f.umfang : "einzeln";
+      }
+      const wdhErlaubt = neu || !serie || serieModus;
+      const wdhSenden = wdhErlaubt && (serieModus ? f.wdhGeaendert && !!f.wdh : !!f.wdh);
+      if (wdhSenden) {
+        Object.assign(daten, {
+          wdh: f.wdh, intervall: Math.max(1, parseInt(f.intervall, 10) || 1), tage: f.tage, monatlich: f.monatlich,
+          ende: f.ende, bis: f.bis, anzahl: Math.max(1, parseInt(f.anzahl, 10) || 10),
+        });
+      }
+      d.busy = true;
+      d.fehler = "";
+      this._dialogRender(false);
+      try {
+        const antwort = await this._dienst(this._dienstName("fahrt_speichern"), daten);
+        if (!antwort.ok) throw new Error(antwort.fehler || "Unbekannter Fehler beim Speichern");
+        merken("person", f.person);
+        let text = (neu ? "Eingetragen: " : "Gespeichert: ") + (antwort.titel || "");
+        if (antwort.regel_text) text += " (" + antwort.regel_text + ")";
+        if (antwort.ausnahmen_zurueckgesetzt) text += " – einzeln geänderte Termine gelten wieder wie die Serie";
+        this._nachAenderung(text);
+      } catch (err) {
+        if (!this._dlg) return;
+        d.busy = false;
+        d.fehler = "Nicht gespeichert: " + ((err && err.message) || String(err));
+        this._dialogRender(false);
+      }
+    }
+
+    async _loeschen(umfang) {
+      const d = this._dlg;
+      d.busy = true;
+      d.fehler = "";
+      this._dialogRender(false);
+      try {
+        const antwort = await this._dienst(this._dienstName("fahrt_loeschen"), { uid: d.ev.uid, recurrence_id: d.ev.rid, umfang });
+        if (antwort.ok === false || antwort.geloescht === false) throw new Error(antwort.fehler || "Unbekannter Fehler beim Löschen");
+        const text = umfang === "serie" ? "Serie gelöscht" : umfang === "ab_hier" ? "Serie ab " + datumKurz(d.ev.datum) + " beendet" : d.ev.serie ? "Termin am " + datumKurz(d.ev.datum) + " übersprungen" : "Fahrt gelöscht";
+        const pkId = antwort.papierkorb_id || "";
+        this._nachAenderung(pkId ? `${text} – ${antwort.papierkorb_tage || 10} Tage wiederherstellbar` : text, { rueck: pkId });
+      } catch (err) {
+        if (!this._dlg) return;
+        d.busy = false;
+        d.fehler = "Nicht gelöscht: " + ((err && err.message) || String(err));
+        this._dialogRender(false);
+      }
+    }
+
+    // Gelöschte Fahrt aus dem Papierkorb zurückholen (Liste „Gelöscht“ oder „Rückgängig“ nach dem Löschen)
+    async _wiederherstellen(id) {
+      if (!id || this._pkBusy) return;
+      this._pkBusy = id;
+      this._render();
+      try {
+        const antwort = await this._dienst(this._dienstName("fahrt_wiederherstellen"), { id });
+        if (antwort.ok === false) throw new Error(antwort.fehler || "Unbekannter Fehler beim Wiederherstellen");
+        this._pkBusy = "";
+        const rest = papierkorbAus(this._hass.states[this._cfg.papierkorb_entity]).filter((x) => x.id !== id);
+        if (this._ansicht === "geloescht" && !rest.length) this._ansicht = this._ansichtVorher || "liste";
+        this._melden(antwort.text || "Wiederhergestellt");
+        this._laden();
+        setTimeout(() => this._laden(), 4000);
+      } catch (err) {
+        this._pkBusy = "";
+        this._melden("Nicht wiederhergestellt: " + ((err && err.message) || String(err)), { fehler: true });
+      }
+    }
+  }
+
+  customElements.define("fahrten-kalender", FahrtenKalender);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "fahrten-kalender",
+    name: "Fahrten-Kalender",
+    description: "Geplante Fahrten aus dem Kalender der Integration: Liste und Monat, antippen zum Bearbeiten, Serien, Fahrziel-Favoriten, Papierkorb.",
+    preview: false,
+  });
+  console.info(`%c FAHRTEN-KALENDER %c ${FK_VERSION} `, "background:#1e88e5;color:#fff", "background:#ddd;color:#000");
+}

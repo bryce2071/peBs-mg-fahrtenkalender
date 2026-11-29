@@ -1,0 +1,239 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Fahrten-Kalender",
+        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt lautet „<Fahrzeug> <Person> …“, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
+        "data": {
+          "kalender": "Kalender",
+          "personen": "Personen",
+          "fahrzeuge_laden": "Fahrzeuge mit Ladeplanung",
+          "fahrzeuge_ohne": "Weitere Fahrzeuge",
+          "ereignis": "Ereignis nach jeder Änderung",
+          "papierkorb_tage": "Gelöschte Fahrten aufheben"
+        },
+        "data_description": {
+          "kalender": "Google-Kalender: Anlegen, Bearbeiten (auch Serien) und Wiederherstellen. Andere Kalender: Anlegen und Löschen, Bearbeiten nur, wenn der Kalender es kann (z. B. lokaler Kalender).",
+          "personen": "Wer fährt? Je ein Wort (Vorname); steht im Titel nach dem Fahrzeug.",
+          "fahrzeuge_laden": "So, wie sie vorne im Titel stehen, z. B. „E-Auto“. Diese Fahrten bekommen Ladeziel bzw. „zuhause nur Sonne“ in den Titel.",
+          "fahrzeuge_ohne": "Optional, z. B. „Benziner“ – Fahrten ohne Ladeplanung.",
+          "ereignis": "Wird nach jedem Anlegen, Ändern, Löschen und Wiederherstellen gefeuert, z. B. damit eine Ladeplanung sofort neu rechnet.",
+          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen."
+        }
+      }
+    },
+    "error": {
+      "kalender_fehlt": "Bitte einen vorhandenen Kalender wählen.",
+      "person_ungueltig": "Personen bitte als ein Wort (Vorname, höchstens 30 Zeichen).",
+      "fahrzeug_fehlt": "Bitte mindestens ein Fahrzeug angeben.",
+      "fahrzeug_doppelt": "Jedes Fahrzeug nur einmal angeben.",
+      "fahrzeug_ungueltig": "Fahrzeugnamen: mit Buchstabe oder Ziffer beginnen, ohne „%“, höchstens 30 Zeichen.",
+      "ereignis_ungueltig": "Ereignis: nur Kleinbuchstaben, Ziffern und _ (z. B. fahrtenkalender_geaendert)."
+    },
+    "abort": {
+      "single_instance_allowed": "Schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Fahrten-Kalender",
+        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt lautet „<Fahrzeug> <Person> …“, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
+        "data": {
+          "kalender": "Kalender",
+          "personen": "Personen",
+          "fahrzeuge_laden": "Fahrzeuge mit Ladeplanung",
+          "fahrzeuge_ohne": "Weitere Fahrzeuge",
+          "ereignis": "Ereignis nach jeder Änderung",
+          "papierkorb_tage": "Gelöschte Fahrten aufheben"
+        },
+        "data_description": {
+          "kalender": "Google-Kalender: Anlegen, Bearbeiten (auch Serien) und Wiederherstellen. Andere Kalender: Anlegen und Löschen, Bearbeiten nur, wenn der Kalender es kann (z. B. lokaler Kalender).",
+          "personen": "Wer fährt? Je ein Wort (Vorname); steht im Titel nach dem Fahrzeug.",
+          "fahrzeuge_laden": "So, wie sie vorne im Titel stehen, z. B. „E-Auto“. Diese Fahrten bekommen Ladeziel bzw. „zuhause nur Sonne“ in den Titel.",
+          "fahrzeuge_ohne": "Optional, z. B. „Benziner“ – Fahrten ohne Ladeplanung.",
+          "ereignis": "Wird nach jedem Anlegen, Ändern, Löschen und Wiederherstellen gefeuert, z. B. damit eine Ladeplanung sofort neu rechnet.",
+          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen."
+        }
+      }
+    },
+    "error": {
+      "kalender_fehlt": "Bitte einen vorhandenen Kalender wählen.",
+      "person_ungueltig": "Personen bitte als ein Wort (Vorname, höchstens 30 Zeichen).",
+      "fahrzeug_fehlt": "Bitte mindestens ein Fahrzeug angeben.",
+      "fahrzeug_doppelt": "Jedes Fahrzeug nur einmal angeben.",
+      "fahrzeug_ungueltig": "Fahrzeugnamen: mit Buchstabe oder Ziffer beginnen, ohne „%“, höchstens 30 Zeichen.",
+      "ereignis_ungueltig": "Ereignis: nur Kleinbuchstaben, Ziffern und _ (z. B. fahrtenkalender_geaendert)."
+    }
+  },
+  "services": {
+    "fahrt_speichern": {
+      "name": "Fahrt speichern",
+      "description": "Legt eine Fahrt an oder ändert sie (ohne uid = neu). Titel: „<Fahrzeug> <Person> <Ladeziel>%“, „… zuhause nur Sonne“, „… nach Strecke“ oder ohne Ladeteil bei Fahrzeugen ohne Ladeplanung. Antwort: ok, fehler, titel, regel_text.",
+      "fields": {
+        "uid": {
+          "name": "Termin",
+          "description": "Kennung (uid) des Termins zum Ändern; leer = neue Fahrt."
+        },
+        "recurrence_id": {
+          "name": "Serientermin",
+          "description": "Kennung des einzelnen Termins einer Serie."
+        },
+        "umfang": {
+          "name": "Umfang",
+          "description": "Bei Serien: einzeln (nur dieser Termin) oder serie (alle)."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Wer fährt; leer = die erste Person der Einrichtung."
+        },
+        "fahrzeug": {
+          "name": "Fahrzeug",
+          "description": "Name wie in der Einrichtung; leer = das erste Fahrzeug."
+        },
+        "zusatz": {
+          "name": "Zusatz",
+          "description": "Weiterer Text im Titel (optional)."
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "Datum der Fahrt (JJJJ-MM-TT)."
+        },
+        "zeit": {
+          "name": "Abfahrt",
+          "description": "Uhrzeit HH:MM (egal bei ganztägig)."
+        },
+        "ganztag": {
+          "name": "Ganztägig",
+          "description": "Fahrt ohne Uhrzeit."
+        },
+        "dauer": {
+          "name": "Dauer",
+          "description": "Dauer in Minuten."
+        },
+        "nicht_laden": {
+          "name": "Zuhause nur Sonne",
+          "description": "Kein Netzstrom für diese Fahrt (nur bei Fahrzeugen mit Ladeplanung)."
+        },
+        "ziel": {
+          "name": "Ladeziel",
+          "description": "In % (10–100); -1 = nach Strecke, 0 = ohne Angabe (zählt als 100 %)."
+        },
+        "ort": {
+          "name": "Fahrziel",
+          "description": "Ort des Termins."
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Beschreibung des Termins."
+        },
+        "wdh": {
+          "name": "Wiederholung",
+          "description": "DAILY, WEEKLY, MONTHLY, YEARLY oder leer."
+        },
+        "intervall": {
+          "name": "Alle",
+          "description": "Alle n Tage/Wochen/Monate/Jahre."
+        },
+        "tage": {
+          "name": "Wochentage",
+          "description": "Bei WEEKLY, z. B. MO,TU – bei DAILY nur an diesen Tagen."
+        },
+        "monatlich": {
+          "name": "Monatlich",
+          "description": "tag (gleicher Tag im Monat) oder wochentag (z. B. 2. Samstag)."
+        },
+        "ende": {
+          "name": "Endet",
+          "description": "nie, datum oder anzahl."
+        },
+        "bis": {
+          "name": "Bis",
+          "description": "Letzter Tag der Serie (JJJJ-MM-TT) bei ende = datum."
+        },
+        "anzahl": {
+          "name": "Anzahl",
+          "description": "Anzahl Termine bei ende = anzahl."
+        },
+        "rrule_roh": {
+          "name": "Regel",
+          "description": "Fertige Wiederholungsregel (ersetzt die Einzelangaben)."
+        },
+        "entity_id": {
+          "name": "Kalender",
+          "description": "Anderer Kalender als in der Einrichtung (optional)."
+        }
+      }
+    },
+    "fahrt_loeschen": {
+      "name": "Fahrt löschen",
+      "description": "Löscht eine Fahrt; bei Serien einzeln (überspringen), ab_hier oder serie. Gelöschtes bleibt eine Zeit lang im Papierkorb.",
+      "fields": {
+        "uid": {
+          "name": "Termin",
+          "description": "Kennung (uid) des Termins zum Ändern; leer = neue Fahrt."
+        },
+        "recurrence_id": {
+          "name": "Serientermin",
+          "description": "Kennung des einzelnen Termins einer Serie."
+        },
+        "umfang": {
+          "name": "Umfang",
+          "description": "einzeln, ab_hier oder serie."
+        },
+        "entity_id": {
+          "name": "Kalender",
+          "description": "Anderer Kalender als in der Einrichtung (optional)."
+        }
+      }
+    },
+    "fahrt_wiederherstellen": {
+      "name": "Gelöschte Fahrt wiederherstellen",
+      "description": "Holt eine gelöschte Fahrt aus dem Papierkorb zurück (auch übersprungene Serientermine und beendete Serien). Antwort: ok, fehler, text.",
+      "fields": {
+        "id": {
+          "name": "Eintrag",
+          "description": "Kennung aus dem Attribut liste des Papierkorbs."
+        }
+      }
+    },
+    "favorit_speichern": {
+      "name": "Fahrziel-Favorit speichern",
+      "description": "Merkt ein Fahrziel unter einem kurzen Namen (für alle Geräte). Gleicher Name oder gleiche Adresse ersetzt; mit „alt“ umbenennen.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Kurzer Name, z. B. „Oma“."
+        },
+        "ort": {
+          "name": "Adresse",
+          "description": "So, wie sie ins Fahrziel kommt."
+        },
+        "alt": {
+          "name": "Bisheriger Name",
+          "description": "Nur zum Umbenennen."
+        }
+      }
+    },
+    "favorit_loeschen": {
+      "name": "Fahrziel-Favorit löschen",
+      "description": "Entfernt einen Favoriten.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name des Favoriten."
+        }
+      }
+    },
+    "neu_laden": {
+      "name": "Termine neu laden",
+      "description": "Holt die Termine sofort neu (bei Google über die Synchronisierung) und feuert das Ereignis.",
+      "fields": {
+        "entity_id": {
+          "name": "Kalender",
+          "description": "Anderer Kalender als in der Einrichtung (optional)."
+        }
+      }
+    }
+  }
+}

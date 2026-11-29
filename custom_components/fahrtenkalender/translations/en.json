@@ -1,0 +1,239 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Trip calendar",
+        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip is titled “<vehicle> <person> …”, e.g. “E-Auto Alex 80%”.",
+        "data": {
+          "kalender": "Calendar",
+          "personen": "People",
+          "fahrzeuge_laden": "Vehicles with charge planning",
+          "fahrzeuge_ohne": "Other vehicles",
+          "ereignis": "Event after every change",
+          "papierkorb_tage": "Keep deleted trips"
+        },
+        "data_description": {
+          "kalender": "Google calendar: create, edit (including series) and restore. Other calendars: create and delete; edit only if the calendar supports it (e.g. local calendar).",
+          "personen": "Who drives? One word each (first name); written after the vehicle in the title.",
+          "fahrzeuge_laden": "As written at the start of the title, e.g. “E-Auto”. These trips get a charge target or “zuhause nur Sonne” in the title.",
+          "fahrzeuge_ohne": "Optional, e.g. “Benziner” – trips without charge planning.",
+          "ereignis": "Fired after every create, edit, delete and restore, e.g. so a charge planner recalculates right away.",
+          "papierkorb_tage": "Deleted trips can be restored in the card for this long."
+        }
+      }
+    },
+    "error": {
+      "kalender_fehlt": "Please choose an existing calendar.",
+      "person_ungueltig": "People as one word each (first name, at most 30 characters).",
+      "fahrzeug_fehlt": "Please enter at least one vehicle.",
+      "fahrzeug_doppelt": "Enter each vehicle only once.",
+      "fahrzeug_ungueltig": "Vehicle names: start with a letter or digit, no “%”, at most 30 characters.",
+      "ereignis_ungueltig": "Event: lower-case letters, digits and _ only (e.g. fahrtenkalender_geaendert)."
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Trip calendar",
+        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip is titled “<vehicle> <person> …”, e.g. “E-Auto Alex 80%”.",
+        "data": {
+          "kalender": "Calendar",
+          "personen": "People",
+          "fahrzeuge_laden": "Vehicles with charge planning",
+          "fahrzeuge_ohne": "Other vehicles",
+          "ereignis": "Event after every change",
+          "papierkorb_tage": "Keep deleted trips"
+        },
+        "data_description": {
+          "kalender": "Google calendar: create, edit (including series) and restore. Other calendars: create and delete; edit only if the calendar supports it (e.g. local calendar).",
+          "personen": "Who drives? One word each (first name); written after the vehicle in the title.",
+          "fahrzeuge_laden": "As written at the start of the title, e.g. “E-Auto”. These trips get a charge target or “zuhause nur Sonne” in the title.",
+          "fahrzeuge_ohne": "Optional, e.g. “Benziner” – trips without charge planning.",
+          "ereignis": "Fired after every create, edit, delete and restore, e.g. so a charge planner recalculates right away.",
+          "papierkorb_tage": "Deleted trips can be restored in the card for this long."
+        }
+      }
+    },
+    "error": {
+      "kalender_fehlt": "Please choose an existing calendar.",
+      "person_ungueltig": "People as one word each (first name, at most 30 characters).",
+      "fahrzeug_fehlt": "Please enter at least one vehicle.",
+      "fahrzeug_doppelt": "Enter each vehicle only once.",
+      "fahrzeug_ungueltig": "Vehicle names: start with a letter or digit, no “%”, at most 30 characters.",
+      "ereignis_ungueltig": "Event: lower-case letters, digits and _ only (e.g. fahrtenkalender_geaendert)."
+    }
+  },
+  "services": {
+    "fahrt_speichern": {
+      "name": "Save trip",
+      "description": "Creates or edits a trip (no uid = new). Response: ok, fehler, titel, regel_text.",
+      "fields": {
+        "uid": {
+          "name": "Event",
+          "description": "Event uid to edit; empty = new trip."
+        },
+        "recurrence_id": {
+          "name": "Recurrence",
+          "description": "Id of the single event of a series."
+        },
+        "umfang": {
+          "name": "Scope",
+          "description": "For series: einzeln (this event only) or serie (all)."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Who drives; empty = first configured person."
+        },
+        "fahrzeug": {
+          "name": "Vehicle",
+          "description": "Name as configured; empty = first vehicle."
+        },
+        "zusatz": {
+          "name": "Extra",
+          "description": "Additional title text (optional)."
+        },
+        "datum": {
+          "name": "Date",
+          "description": "Date of the trip (YYYY-MM-DD)."
+        },
+        "zeit": {
+          "name": "Departure",
+          "description": "Time HH:MM (ignored for all-day)."
+        },
+        "ganztag": {
+          "name": "All day",
+          "description": "Trip without a time."
+        },
+        "dauer": {
+          "name": "Duration",
+          "description": "Duration in minutes."
+        },
+        "nicht_laden": {
+          "name": "Solar only at home",
+          "description": "No grid power for this trip (vehicles with charge planning only)."
+        },
+        "ziel": {
+          "name": "Charge target",
+          "description": "In % (10–100); -1 = by distance, 0 = none (counts as 100 %)."
+        },
+        "ort": {
+          "name": "Destination",
+          "description": "Location of the event."
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Event description."
+        },
+        "wdh": {
+          "name": "Repeat",
+          "description": "DAILY, WEEKLY, MONTHLY, YEARLY or empty."
+        },
+        "intervall": {
+          "name": "Every",
+          "description": "Every n days/weeks/months/years."
+        },
+        "tage": {
+          "name": "Weekdays",
+          "description": "For WEEKLY, e.g. MO,TU – for DAILY only on these days."
+        },
+        "monatlich": {
+          "name": "Monthly",
+          "description": "tag (same day of month) or wochentag (e.g. 2nd Saturday)."
+        },
+        "ende": {
+          "name": "Ends",
+          "description": "nie (never), datum (date) or anzahl (count)."
+        },
+        "bis": {
+          "name": "Until",
+          "description": "Last day of the series (YYYY-MM-DD) for ende = datum."
+        },
+        "anzahl": {
+          "name": "Count",
+          "description": "Number of events for ende = anzahl."
+        },
+        "rrule_roh": {
+          "name": "Rule",
+          "description": "Complete recurrence rule (replaces the single fields)."
+        },
+        "entity_id": {
+          "name": "Calendar",
+          "description": "Calendar other than the configured one (optional)."
+        }
+      }
+    },
+    "fahrt_loeschen": {
+      "name": "Delete trip",
+      "description": "Deletes a trip; for series einzeln (skip), ab_hier (this and following) or serie. Deleted trips stay in the trash for a while.",
+      "fields": {
+        "uid": {
+          "name": "Event",
+          "description": "Event uid to edit; empty = new trip."
+        },
+        "recurrence_id": {
+          "name": "Recurrence",
+          "description": "Id of the single event of a series."
+        },
+        "umfang": {
+          "name": "Scope",
+          "description": "einzeln, ab_hier or serie."
+        },
+        "entity_id": {
+          "name": "Calendar",
+          "description": "Calendar other than the configured one (optional)."
+        }
+      }
+    },
+    "fahrt_wiederherstellen": {
+      "name": "Restore deleted trip",
+      "description": "Brings a deleted trip back from the trash. Response: ok, fehler, text.",
+      "fields": {
+        "id": {
+          "name": "Entry",
+          "description": "Id from the liste attribute of the trash sensor."
+        }
+      }
+    },
+    "favorit_speichern": {
+      "name": "Save favourite destination",
+      "description": "Saves a destination under a short name. Same name or address replaces; use “alt” to rename.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Short name."
+        },
+        "ort": {
+          "name": "Address",
+          "description": "As used for the destination."
+        },
+        "alt": {
+          "name": "Previous name",
+          "description": "Only for renaming."
+        }
+      }
+    },
+    "favorit_loeschen": {
+      "name": "Delete favourite destination",
+      "description": "Removes a favourite.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name of the favourite."
+        }
+      }
+    },
+    "neu_laden": {
+      "name": "Reload events",
+      "description": "Fetches the events right away (Google: via sync) and fires the event.",
+      "fields": {
+        "entity_id": {
+          "name": "Calendar",
+          "description": "Calendar other than the configured one (optional)."
+        }
+      }
+    }
+  }
+}

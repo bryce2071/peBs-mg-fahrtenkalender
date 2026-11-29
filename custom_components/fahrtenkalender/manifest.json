@@ -1,0 +1,23 @@
+{
+  "domain": "fahrtenkalender",
+  "name": "Fahrten-Kalender",
+  "after_dependencies": [
+    "calendar"
+  ],
+  "codeowners": [
+    "@bryce2071"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/bryce2071/peBs-mg-fahrtenkalender",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/bryce2071/peBs-mg-fahrtenkalender/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.8.0"
+}
