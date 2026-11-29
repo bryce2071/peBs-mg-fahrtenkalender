@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Trip calendar",
-        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip is titled “<vehicle> <person> …”, e.g. “E-Auto Alex 80%”.",
+        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip title starts with vehicle and person, e.g. “E-Auto Alex 80%”.",
         "data": {
           "kalender": "Calendar",
           "personen": "People",
@@ -38,7 +38,7 @@
     "step": {
       "init": {
         "title": "Trip calendar",
-        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip is titled “<vehicle> <person> …”, e.g. “E-Auto Alex 80%”.",
+        "description": "Planned trips live in a Home Assistant calendar (ideally a Google calendar just for trips). Each trip title starts with vehicle and person, e.g. “E-Auto Alex 80%”.",
         "data": {
           "kalender": "Calendar",
           "personen": "People",

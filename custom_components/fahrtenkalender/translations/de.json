@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Fahrten-Kalender",
-        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt lautet „<Fahrzeug> <Person> …“, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
+        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt beginnt mit Fahrzeug und Person, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
         "data": {
           "kalender": "Kalender",
           "personen": "Personen",
@@ -38,7 +38,7 @@
     "step": {
       "init": {
         "title": "Fahrten-Kalender",
-        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt lautet „<Fahrzeug> <Person> …“, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
+        "description": "Geplante Fahrten stehen in einem Kalender von Home Assistant (am besten ein Google-Kalender nur für die Fahrten). Der Titel jeder Fahrt beginnt mit Fahrzeug und Person, z. B. „E-Auto Alex 80%“ oder „Benziner Kim“.",
         "data": {
           "kalender": "Kalender",
           "personen": "Personen",
@@ -69,7 +69,7 @@
   "services": {
     "fahrt_speichern": {
       "name": "Fahrt speichern",
-      "description": "Legt eine Fahrt an oder ändert sie (ohne uid = neu). Titel: „<Fahrzeug> <Person> <Ladeziel>%“, „… zuhause nur Sonne“, „… nach Strecke“ oder ohne Ladeteil bei Fahrzeugen ohne Ladeplanung. Antwort: ok, fehler, titel, regel_text.",
+      "description": "Legt eine Fahrt an oder ändert sie (ohne uid = neu). Titel: Fahrzeug, Person und Ladeziel, z. B. „E-Auto Alex 80%“, „… zuhause nur Sonne“, „… nach Strecke“ – ohne Ladeteil bei Fahrzeugen ohne Ladeplanung. Antwort: ok, fehler, titel, regel_text.",
       "fields": {
         "uid": {
           "name": "Termin",
