@@ -1,6 +1,6 @@
 {
   "domain": "fahrtenkalender",
-  "name": "Fahrten-Kalender",
+  "name": "peBs Fahrten-Kalender",
   "after_dependencies": [
     "calendar"
   ],
