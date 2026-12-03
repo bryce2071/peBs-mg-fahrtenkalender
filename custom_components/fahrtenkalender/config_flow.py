@@ -1,4 +1,4 @@
-"""Einrichtung und Optionen: Kalender, Personen, Fahrzeuge, Ereignis nach Änderungen, Papierkorb."""
+"""Einrichtung und Optionen: Kalender, Personen, Fahrzeuge, Ereignis nach Änderungen, Papierkorb, Ansicht der Karte."""
 
 from __future__ import annotations
 
@@ -22,21 +22,27 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    ANSICHTEN,
     DOMAIN,
     FAHRZEUG_MAX,
     NAME,
+    OPT_ANSICHT,
     OPT_EREIGNIS,
     OPT_FAHRZEUGE_LADEN,
     OPT_FAHRZEUGE_OHNE,
     OPT_KALENDER,
     OPT_PERSONEN,
     OPT_PK_TAGE,
+    OPT_ZEITRAUM,
     PERSON_MAX,
     PK_TAGE_MAX,
     PK_TAGE_MIN,
+    STANDARD_ANSICHT,
     STANDARD_EREIGNIS,
     STANDARD_FAHRZEUG,
     STANDARD_PK_TAGE,
+    STANDARD_ZEITRAUM,
+    ZEITRAEUME,
 )
 
 _PERSON = re.compile(r"^[^\W\d_][\w-]*$")
@@ -79,7 +85,21 @@ def standard(hass: HomeAssistant) -> dict[str, Any]:
         OPT_FAHRZEUGE_OHNE: [],
         OPT_EREIGNIS: STANDARD_EREIGNIS,
         OPT_PK_TAGE: STANDARD_PK_TAGE,
+        OPT_ANSICHT: STANDARD_ANSICHT,
+        OPT_ZEITRAUM: STANDARD_ZEITRAUM,
     }
+
+
+def _ansicht(wert: Any) -> str:
+    return str(wert) if str(wert) in ANSICHTEN else STANDARD_ANSICHT
+
+
+def _zeitraum(wert: Any) -> int:
+    try:
+        tage = int(float(wert))
+    except (TypeError, ValueError):
+        return STANDARD_ZEITRAUM
+    return tage if tage in ZEITRAEUME else STANDARD_ZEITRAUM
 
 
 def schema(hass: HomeAssistant, werte: dict[str, Any]) -> vol.Schema:
@@ -109,6 +129,14 @@ def schema(hass: HomeAssistant, werte: dict[str, Any]) -> vol.Schema:
                     step=1,
                     mode=NumberSelectorMode.BOX,
                     unit_of_measurement="Tage",
+                )
+            ),
+            vol.Optional(OPT_ANSICHT, default=_ansicht(werte.get(OPT_ANSICHT))): SelectSelector(
+                SelectSelectorConfig(options=list(ANSICHTEN), mode=SelectSelectorMode.DROPDOWN, translation_key="ansicht")
+            ),
+            vol.Optional(OPT_ZEITRAUM, default=str(_zeitraum(werte.get(OPT_ZEITRAUM)))): SelectSelector(
+                SelectSelectorConfig(
+                    options=[str(t) for t in ZEITRAEUME], mode=SelectSelectorMode.DROPDOWN, translation_key="zeitraum"
                 )
             ),
         }
@@ -149,6 +177,8 @@ def pruefen(hass: HomeAssistant, eingabe: dict[str, Any]) -> tuple[dict[str, Any
         OPT_FAHRZEUGE_OHNE: ohne,
         OPT_EREIGNIS: ereignis,
         OPT_PK_TAGE: max(PK_TAGE_MIN, min(PK_TAGE_MAX, tage)),
+        OPT_ANSICHT: _ansicht(eingabe.get(OPT_ANSICHT)),
+        OPT_ZEITRAUM: _zeitraum(eingabe.get(OPT_ZEITRAUM)),
     }
     return optionen, fehler
 

@@ -10,7 +10,9 @@
           "fahrzeuge_laden": "Vehicles with charge planning",
           "fahrzeuge_ohne": "Other vehicles",
           "ereignis": "Event after every change",
-          "papierkorb_tage": "Keep deleted trips"
+          "papierkorb_tage": "Keep deleted trips",
+          "ansicht": "Card opens with",
+          "zeitraum": "List period"
         },
         "data_description": {
           "kalender": "Google calendar: create, edit (including series) and restore. Other calendars: create and delete; edit only if the calendar supports it (e.g. local calendar).",
@@ -18,7 +20,9 @@
           "fahrzeuge_laden": "As written at the start of the title, e.g. “E-Auto”. These trips get a charge target or “zuhause nur Sonne” in the title.",
           "fahrzeuge_ohne": "Optional, e.g. “Benziner” – trips without charge planning.",
           "ereignis": "Fired after every create, edit, delete and restore, e.g. so a charge planner recalculates right away.",
-          "papierkorb_tage": "Deleted trips can be restored in the card for this long."
+          "papierkorb_tage": "Deleted trips can be restored in the card for this long.",
+          "ansicht": "What the card starts with: list (the next days) or month. You can switch in the card at any time.",
+          "zeitraum": "How many days the list shows when the card opens. You can change it in the card at any time; next time this setting applies again."
         }
       }
     },
@@ -45,7 +49,9 @@
           "fahrzeuge_laden": "Vehicles with charge planning",
           "fahrzeuge_ohne": "Other vehicles",
           "ereignis": "Event after every change",
-          "papierkorb_tage": "Keep deleted trips"
+          "papierkorb_tage": "Keep deleted trips",
+          "ansicht": "Card opens with",
+          "zeitraum": "List period"
         },
         "data_description": {
           "kalender": "Google calendar: create, edit (including series) and restore. Other calendars: create and delete; edit only if the calendar supports it (e.g. local calendar).",
@@ -53,7 +59,9 @@
           "fahrzeuge_laden": "As written at the start of the title, e.g. “E-Auto”. These trips get a charge target or “zuhause nur Sonne” in the title.",
           "fahrzeuge_ohne": "Optional, e.g. “Benziner” – trips without charge planning.",
           "ereignis": "Fired after every create, edit, delete and restore, e.g. so a charge planner recalculates right away.",
-          "papierkorb_tage": "Deleted trips can be restored in the card for this long."
+          "papierkorb_tage": "Deleted trips can be restored in the card for this long.",
+          "ansicht": "What the card starts with: list (the next days) or month. You can switch in the card at any time.",
+          "zeitraum": "How many days the list shows when the card opens. You can change it in the card at any time; next time this setting applies again."
         }
       }
     },
@@ -233,6 +241,27 @@
           "name": "Calendar",
           "description": "Calendar other than the configured one (optional)."
         }
+      }
+    }
+  },
+  "selector": {
+    "ansicht": {
+      "options": {
+        "liste": "List",
+        "monat": "Month"
+      }
+    },
+    "zeitraum": {
+      "options": {
+        "3": "3 days",
+        "7": "7 days",
+        "10": "10 days",
+        "14": "2 weeks",
+        "21": "3 weeks",
+        "28": "4 weeks",
+        "42": "6 weeks",
+        "56": "8 weeks",
+        "84": "12 weeks"
       }
     }
   }

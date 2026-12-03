@@ -5,7 +5,7 @@ from __future__ import annotations
 DOMAIN = "fahrtenkalender"
 NAME = "Fahrten-Kalender"
 GERAET = "Fahrten-Kalender"
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 
 # Einstellungen (Optionen des Eintrags)
 OPT_KALENDER = "kalender"
@@ -14,12 +14,20 @@ OPT_FAHRZEUGE_LADEN = "fahrzeuge_laden"
 OPT_FAHRZEUGE_OHNE = "fahrzeuge_ohne"
 OPT_EREIGNIS = "ereignis"
 OPT_PK_TAGE = "papierkorb_tage"
+OPT_ANSICHT = "ansicht"
+OPT_ZEITRAUM = "zeitraum"
 
 STANDARD_FAHRZEUG = "E-Auto"
 STANDARD_EREIGNIS = "fahrtenkalender_geaendert"
 STANDARD_PK_TAGE = 10
 PK_TAGE_MIN = 1
 PK_TAGE_MAX = 60
+
+# Karte: womit sie sich öffnet (in der Karte jederzeit umschaltbar)
+ANSICHTEN = ("liste", "monat")
+STANDARD_ANSICHT = "liste"
+ZEITRAEUME = (3, 7, 10, 14, 21, 28, 42, 56, 84)  # Tage, wie in der Auswahl der Karte
+STANDARD_ZEITRAUM = 10
 FAHRZEUG_MAX = 30
 PERSON_MAX = 30
 

@@ -19,8 +19,10 @@
  *   entity: calendar.…          anderer Kalender als in der Integration
  *   personen: [Alex, Kim]       andere Reihenfolge/Auswahl als in der Integration
  *   farben: {Alex: "#1e88e5"}
- *   ansicht: liste | monat
- *   tage: 10                    Zeitraum der Liste (in der Karte umstellbar)
+ *   ansicht: liste | monat      womit die Karte öffnet – sonst aus der Integration (Standard: Liste)
+ *   tage: 14                    Zeitraum der Liste beim Öffnen – sonst aus der Integration (Standard: 10)
+ *                               (beides in der Karte jederzeit umschaltbar, beim nächsten Öffnen gilt wieder der Standard;
+ *                               einstellen unter Einstellungen → Geräte & Dienste → Fahrten-Kalender → Konfigurieren)
  *   titel: ""
  *   ladeziel_standard: 100      Ladeziel neuer Fahrten; strecke = automatisch nach Strecke
  *   abfahrt: "07:00"            übliche Abfahrt neuer Fahrten – oder abfahrt_entity: input_datetime.…
@@ -30,7 +32,7 @@
  *   hinweis_ohne_laden: "…"     Text bei Fahrzeugen ohne Ladeplanung
  *   hinweis_nur_sonne: "…"      Erklärung unter „Zuhause nur Sonne“
  */
-const FK_VERSION = "1.8.0";
+const FK_VERSION = "1.9.0";
 const DOMAIN = "fahrtenkalender";
 const WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const WT_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -47,8 +49,8 @@ const STANDARD = {
   entity: "",
   personen: [],
   farben: {},
-  ansicht: "liste",
-  tage: 10,
+  ansicht: "",
+  tage: 0,
   titel: "",
   signatur_entity: "",
   abfahrt_entity: "",
@@ -440,6 +442,19 @@ export function zeitraumText(tage, dativ) {
   if (t >= 14 && t % 7 === 0) return `${t / 7} Wochen`;
   if (t === 1) return "1 Tag";
   return `${t} ${dativ ? "Tagen" : "Tage"}`;
+}
+
+// Womit die Karte öffnet: Angabe in der Karte, sonst Einstellung der Integration, sonst Liste mit 10 Tagen
+export function standardTage(cfg, int) {
+  const k = parseInt(cfg && cfg.tage, 10);
+  if (k > 0) return Math.min(k, 366);
+  const i = parseInt(int && int.tage, 10);
+  return i > 0 ? Math.min(i, 366) : 10;
+}
+
+export function standardAnsicht(cfg, int) {
+  const a = (cfg && cfg.ansicht) || (int && int.ansicht) || "";
+  return a === "monat" ? "monat" : "liste";
 }
 
 export function zeitraumListe(tage) {
@@ -882,7 +897,11 @@ p { margin: 8px 0; }
 .zeile.rechts { gap: 14px; }
 `;
 
-// Merkzettel im Browser (Ansicht, Zeitraum, zuletzt gewählte Person); liest auch die Schlüssel der früheren Karte
+// Merkzettel im Browser (zuletzt gewählte Person); liest auch die Schlüssel der früheren Karte.
+// Ansicht und Zeitraum kommen aus den Einstellungen – frühere Merker dafür werden entfernt.
+function vergessen(...schluessel) {
+  try { for (const k of schluessel) { localStorage.removeItem("fk_" + k); localStorage.removeItem("mgfk_" + k); } } catch (e) { /* egal */ }
+}
 function merken(k, v) {
   try { localStorage.setItem("fk_" + k, v); } catch (e) { /* egal */ }
 }
@@ -931,18 +950,30 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         throw new Error("entity muss eine Kalender-Entität sein (calendar.…) – oder weglassen, dann gilt der Kalender der Integration");
       }
       cfg.personen = Array.isArray(cfg.personen) ? cfg.personen.map(String).filter(Boolean) : [];
-      cfg.tage = Math.max(1, parseInt(cfg.tage, 10) || 10);
+      const t = parseInt(cfg.tage, 10);
+      cfg.tage = t > 0 ? Math.min(t, 366) : 0; // 0 = aus der Integration
+      cfg.ansicht = cfg.ansicht === "monat" || cfg.ansicht === "liste" ? cfg.ansicht : "";
       this._cfgRoh = cfg;
       this._cfg = this._cfgMitIntegration();
-      if (!this._tage) {
-        const t = parseInt(gemerkt("tage"), 10) || 0;
-        this._tage = t > 0 && t <= 366 ? t : cfg.tage;
-      }
-      if (!this._ansicht) {
-        const gespeichert = gemerkt("ansicht");
-        this._ansicht = gespeichert === "monat" || gespeichert === "liste" ? gespeichert : cfg.ansicht === "monat" ? "monat" : "liste";
-      }
+      vergessen("tage", "ansicht");
       if (this._hass && this._monat) this._render();
+    }
+
+    // Zeitraum und Ansicht: was in der Karte gerade umgeschaltet wurde, sonst der Standard (Karte, dann Integration)
+    get _tage() {
+      return this._tageWahl || standardTage(this._cfgRoh, this._int);
+    }
+
+    set _tage(t) {
+      this._tageWahl = t;
+    }
+
+    get _ansicht() {
+      return this._ansichtWahl || standardAnsicht(this._cfgRoh, this._int);
+    }
+
+    set _ansicht(a) {
+      this._ansichtWahl = a;
     }
 
     // Karten-Einstellungen, ergänzt um Kalender, Personen und Entitäten aus der Integration
@@ -1173,7 +1204,6 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         this._wiederherstellen(v);
       } else if (a === "ansicht") {
         this._ansicht = v;
-        merken("ansicht", v);
         this._render();
         this._laden();
       } else if (a === "laden") {
@@ -1219,7 +1249,6 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
     _setTage(t) {
       if (!(t > 0)) return;
       this._tage = t;
-      merken("tage", String(t));
       this._render();
       this._laden();
     }

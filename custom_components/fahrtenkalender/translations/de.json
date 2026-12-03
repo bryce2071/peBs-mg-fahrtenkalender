@@ -10,7 +10,9 @@
           "fahrzeuge_laden": "Fahrzeuge mit Ladeplanung",
           "fahrzeuge_ohne": "Weitere Fahrzeuge",
           "ereignis": "Ereignis nach jeder Änderung",
-          "papierkorb_tage": "Gelöschte Fahrten aufheben"
+          "papierkorb_tage": "Gelöschte Fahrten aufheben",
+          "ansicht": "Karte öffnet mit",
+          "zeitraum": "Zeitraum der Liste"
         },
         "data_description": {
           "kalender": "Google-Kalender: Anlegen, Bearbeiten (auch Serien) und Wiederherstellen. Andere Kalender: Anlegen und Löschen, Bearbeiten nur, wenn der Kalender es kann (z. B. lokaler Kalender).",
@@ -18,7 +20,9 @@
           "fahrzeuge_laden": "So, wie sie vorne im Titel stehen, z. B. „E-Auto“. Diese Fahrten bekommen Ladeziel bzw. „zuhause nur Sonne“ in den Titel.",
           "fahrzeuge_ohne": "Optional, z. B. „Benziner“ – Fahrten ohne Ladeplanung.",
           "ereignis": "Wird nach jedem Anlegen, Ändern, Löschen und Wiederherstellen gefeuert, z. B. damit eine Ladeplanung sofort neu rechnet.",
-          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen."
+          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen.",
+          "ansicht": "Womit die Karte startet: Liste (die nächsten Tage) oder Monat. In der Karte lässt sich jederzeit umschalten.",
+          "zeitraum": "So viele Tage zeigt die Liste beim Öffnen. In der Karte lässt sich der Zeitraum jederzeit ändern; beim nächsten Öffnen gilt wieder diese Einstellung."
         }
       }
     },
@@ -45,7 +49,9 @@
           "fahrzeuge_laden": "Fahrzeuge mit Ladeplanung",
           "fahrzeuge_ohne": "Weitere Fahrzeuge",
           "ereignis": "Ereignis nach jeder Änderung",
-          "papierkorb_tage": "Gelöschte Fahrten aufheben"
+          "papierkorb_tage": "Gelöschte Fahrten aufheben",
+          "ansicht": "Karte öffnet mit",
+          "zeitraum": "Zeitraum der Liste"
         },
         "data_description": {
           "kalender": "Google-Kalender: Anlegen, Bearbeiten (auch Serien) und Wiederherstellen. Andere Kalender: Anlegen und Löschen, Bearbeiten nur, wenn der Kalender es kann (z. B. lokaler Kalender).",
@@ -53,7 +59,9 @@
           "fahrzeuge_laden": "So, wie sie vorne im Titel stehen, z. B. „E-Auto“. Diese Fahrten bekommen Ladeziel bzw. „zuhause nur Sonne“ in den Titel.",
           "fahrzeuge_ohne": "Optional, z. B. „Benziner“ – Fahrten ohne Ladeplanung.",
           "ereignis": "Wird nach jedem Anlegen, Ändern, Löschen und Wiederherstellen gefeuert, z. B. damit eine Ladeplanung sofort neu rechnet.",
-          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen."
+          "papierkorb_tage": "So lange lassen sich gelöschte Fahrten in der Karte wiederherstellen.",
+          "ansicht": "Womit die Karte startet: Liste (die nächsten Tage) oder Monat. In der Karte lässt sich jederzeit umschalten.",
+          "zeitraum": "So viele Tage zeigt die Liste beim Öffnen. In der Karte lässt sich der Zeitraum jederzeit ändern; beim nächsten Öffnen gilt wieder diese Einstellung."
         }
       }
     },
@@ -233,6 +241,27 @@
           "name": "Kalender",
           "description": "Anderer Kalender als in der Einrichtung (optional)."
         }
+      }
+    }
+  },
+  "selector": {
+    "ansicht": {
+      "options": {
+        "liste": "Liste",
+        "monat": "Monat"
+      }
+    },
+    "zeitraum": {
+      "options": {
+        "3": "3 Tage",
+        "7": "7 Tage",
+        "10": "10 Tage",
+        "14": "2 Wochen",
+        "21": "3 Wochen",
+        "28": "4 Wochen",
+        "42": "6 Wochen",
+        "56": "8 Wochen",
+        "84": "12 Wochen"
       }
     }
   }

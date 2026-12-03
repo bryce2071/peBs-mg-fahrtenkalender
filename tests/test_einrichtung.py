@@ -28,8 +28,18 @@ async def test_einrichtung(tmp_path: Any) -> None:
     form = await flow.async_step_user()
     assert form["type"] == "form" and form["errors"] == {}
     felder = _felder(form["data_schema"])
-    assert list(felder) == ["kalender", "personen", "fahrzeuge_laden", "fahrzeuge_ohne", "ereignis", "papierkorb_tage"]
+    assert list(felder) == [
+        "kalender",
+        "personen",
+        "fahrzeuge_laden",
+        "fahrzeuge_ohne",
+        "ereignis",
+        "papierkorb_tage",
+        "ansicht",
+        "zeitraum",
+    ]
     assert felder["personen"].default == ["Alex", "Kim"]  # Vornamen der Personen
+    assert felder["ansicht"].default == "liste" and felder["zeitraum"].default == "10"
     assert felder["fahrzeuge_laden"].default == ["E-Auto"]
     eingabe = {
         "kalender": KALENDER,
@@ -38,6 +48,8 @@ async def test_einrichtung(tmp_path: Any) -> None:
         "fahrzeuge_ohne": ["Kombi"],
         "ereignis": "",
         "papierkorb_tage": 99,
+        "ansicht": "monat",
+        "zeitraum": "14",
     }
     ergebnis = await flow.async_step_user(eingabe)
     assert ergebnis["type"] == "create_entry" and ergebnis["title"] == "Fahrten-Kalender"
@@ -48,6 +60,8 @@ async def test_einrichtung(tmp_path: Any) -> None:
         "fahrzeuge_ohne": ["Kombi"],
         "ereignis": "fahrtenkalender_geaendert",
         "papierkorb_tage": 60,
+        "ansicht": "monat",
+        "zeitraum": 14,
     }
 
 
@@ -81,9 +95,21 @@ async def test_optionen(tmp_path: Any) -> None:
     felder = _felder(form["data_schema"])
     assert felder["fahrzeuge_ohne"].default == ["Benziner"] and felder["papierkorb_tage"].default == 10
     assert felder["kalender"].description == {"suggested_value": KALENDER}
-    ergebnis = await flow.async_step_init({**OPTIONEN, "kalender": LOKAL, "ereignis": "ladeplanung_neu"})
+    # ältere Einträge ohne Ansicht/Zeitraum: Standard Liste mit 10 Tagen
+    assert felder["ansicht"].default == "liste" and felder["zeitraum"].default == "10"
+    ergebnis = await flow.async_step_init(
+        {**OPTIONEN, "kalender": LOKAL, "ereignis": "ladeplanung_neu", "ansicht": "liste", "zeitraum": "21"}
+    )
     assert ergebnis["type"] == "create_entry"
     assert ergebnis["data"]["kalender"] == LOKAL and ergebnis["data"]["ereignis"] == "ladeplanung_neu"
+    assert ergebnis["data"]["ansicht"] == "liste" and ergebnis["data"]["zeitraum"] == 21
+    # Unsinn landet beim Standard statt bei einem Fehler
+    ergebnis = await flow.async_step_init({**OPTIONEN, "ansicht": "woche", "zeitraum": "5"})
+    assert ergebnis["data"]["ansicht"] == "liste" and ergebnis["data"]["zeitraum"] == 10
+    # gespeicherte Werte stehen beim nächsten Öffnen vorne
+    entry.options = {**OPTIONEN, "ansicht": "monat", "zeitraum": 28}
+    felder = _felder((await flow.async_step_init())["data_schema"])
+    assert felder["ansicht"].default == "monat" and felder["zeitraum"].default == "28"
 
 
 async def test_entitaeten_und_karte(umgebung_bauen: Any) -> None:
@@ -126,6 +152,8 @@ async def test_websocket_einstellungen(umgebung_bauen: Any) -> None:
         "personen": ["Alex", "Kim"],
         "fahrzeuge": [{"name": "E-Auto", "laden": True}, {"name": "Benziner", "laden": False}],
         "papierkorb_tage": 10,
+        "ansicht": "liste",
+        "tage": 10,
         "entitaeten": {
             "papierkorb": "sensor.fahrten_kalender_papierkorb",
             "favoriten": "sensor.fahrten_kalender_favoriten",

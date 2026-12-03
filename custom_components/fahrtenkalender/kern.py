@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from . import kalender
 from .const import (
+    ANSICHTEN,
     AUFRAEUMEN_MINUTE,
     AUFRAEUMEN_STUNDE,
     DIENST_FAVORIT_LOESCHEN,
@@ -38,21 +39,25 @@ from .const import (
     FAV_NAME_MAX,
     FAV_ORT_MAX,
     FAVORITEN,
+    OPT_ANSICHT,
     OPT_EREIGNIS,
     OPT_FAHRZEUGE_LADEN,
     OPT_FAHRZEUGE_OHNE,
     OPT_KALENDER,
     OPT_PERSONEN,
     OPT_PK_TAGE,
+    OPT_ZEITRAUM,
     PAPIERKORB,
     PK_HORIZONT_TAGE,
     PK_KURZ,
     PK_MAX,
     SIGNAL_AKTUALISIERT,
     SPEICHER_VERSION,
+    STANDARD_ANSICHT,
     STANDARD_EREIGNIS,
     STANDARD_FAHRZEUG,
     STANDARD_PK_TAGE,
+    STANDARD_ZEITRAUM,
     VERSION,
     ZULETZT_MAX,
 )
@@ -125,6 +130,18 @@ class FahrtenKalenderKern:
         return max(1, zahl(self.entry.options.get(OPT_PK_TAGE), STANDARD_PK_TAGE))
 
     @property
+    def ansicht(self) -> str:
+        """Womit sich die Karte öffnet: liste oder monat."""
+        wert = str(self.entry.options.get(OPT_ANSICHT) or "")
+        return wert if wert in ANSICHTEN else STANDARD_ANSICHT
+
+    @property
+    def zeitraum(self) -> int:
+        """Zeitraum der Liste beim Öffnen der Karte (Tage)."""
+        tage = zahl(self.entry.options.get(OPT_ZEITRAUM), STANDARD_ZEITRAUM)
+        return tage if tage > 0 else STANDARD_ZEITRAUM
+
+    @property
     def zone(self) -> tzinfo:
         return dt_util.get_default_time_zone()
 
@@ -152,6 +169,8 @@ class FahrtenKalenderKern:
             "personen": self.personen,
             "fahrzeuge": self.fahrzeuge,
             "papierkorb_tage": self.pk_tage,
+            "ansicht": self.ansicht,
+            "tage": self.zeitraum,
             "entitaeten": entitaeten,
             "google": mit_google,
             "bearbeiten": bearbeiten,
