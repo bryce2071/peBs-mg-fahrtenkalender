@@ -123,6 +123,10 @@
           "name": "Zuhause nur Sonne",
           "description": "Kein Netzstrom für diese Fahrt (nur bei Fahrzeugen mit Ladeplanung)."
         },
+        "ohne_navi": {
+          "name": "Ohne Navigation",
+          "description": "Hängt „ohne Navi“ an den Titel: für diese Fahrt keine automatische Navigation."
+        },
         "ziel": {
           "name": "Ladeziel",
           "description": "In % (10–100); -1 = nach Strecke, 0 = ohne Angabe (zählt als 100 %)."

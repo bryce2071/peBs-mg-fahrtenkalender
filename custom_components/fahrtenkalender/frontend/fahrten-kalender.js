@@ -31,8 +31,11 @@
  *   aktualisieren_dienst: fahrtenkalender.neu_laden   (⟳)
  *   hinweis_ohne_laden: "…"     Text bei Fahrzeugen ohne Ladeplanung
  *   hinweis_nur_sonne: "…"      Erklärung unter „Zuhause nur Sonne“
+ *   navigation: true            Schalter „Navigation“ je Fahrt (aus = „ohne Navi“ im Titel, z. B. für eigene
+ *                               Automationen, die sonst Google Maps starten)
+ *   hinweis_navigation: "…"     Erklärung unter „Navigation“
  */
-const FK_VERSION = "1.9.0";
+const FK_VERSION = "1.10.0";
 const DOMAIN = "fahrtenkalender";
 const WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const WT_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -60,11 +63,14 @@ const STANDARD = {
   ladeziel_standard: 100,
   hinweis_ohne_laden: "",
   hinweis_nur_sonne: "",
+  navigation: false,
+  hinweis_navigation: "",
   papierkorb_entity: "",
   favoriten_entity: "",
 };
 const STANDARD_ENTITAETEN = { papierkorb: "sensor.fahrten_kalender_papierkorb", favoriten: "sensor.fahrten_kalender_favoriten" };
 const NUR_SONNE_TEXT = "kein Netzstrom für diese Fahrt (z. B. Laden am Ziel), Sonnenüberschuss lädt trotzdem";
+const NAVI_TEXT = "aus = „ohne Navi“ im Titel: für diese Fahrt startet keine Navigation";
 const ZEITRAEUME = [3, 7, 10, 14, 21, 28, 42, 56, 84];
 
 // ---------- reine Hilfsfunktionen (ohne DOM, in Node testbar) ----------
@@ -248,10 +254,11 @@ export function fahrzeugImTitel(titel, fahrzeuge) {
   return { fahrzeug: l[0], rest: t, unbekannt: true };
 }
 
-const KEIN_NAME = ["nicht", "zuhause", "zu", "nach", "nur"];
+const KEIN_NAME = ["nicht", "zuhause", "zu", "nach", "nur", "ohne", "keine"];
+const OHNE_NAVI_RX = /(ohne|keine)\s+navi(gation)?(?![\p{L}])/iu;
 
-// Fahrzeug, Person, „zuhause nur Sonne“ (alt: „zu Hause nur Sonne“, „nicht laden“), Ladeziel und übriger Titeltext
-// aus Titel und Beschreibung. Ladeziel: Zahl = „NN%“, -1 = „nach Strecke“, 0 = ohne Angabe (zählt als 100 %).
+// Fahrzeug, Person, „zuhause nur Sonne“ (alt: „zu Hause nur Sonne“, „nicht laden“), Ladeziel, „ohne Navi“ und übriger
+// Titeltext aus Titel und Beschreibung. Ladeziel: Zahl = „NN%“, -1 = „nach Strecke“, 0 = ohne Angabe (zählt als 100 %).
 export function titelInfo(summary, description, fahrzeuge) {
   const titel = String(summary || "");
   const gesamt = titel + " " + String(description || "");
@@ -271,12 +278,13 @@ export function titelInfo(summary, description, fahrzeuge) {
   const strecke = /nach\s+strecke/i.test(gesamt);
   const ziel = !laden || nichtLaden ? 0 : zm ? parseInt(zm[1], 10) : strecke ? -1 : 0;
   if (laden) zusatz = zusatz.replace(/(zu\s*hause\s+)?(nicht\s+laden|nur\s+sonne)/i, "").replace(/\d{1,3}\s*%/, "").replace(/nach\s+strecke/i, "");
-  zusatz = zusatz.replace(/\s+/g, " ").trim();
-  return { person, nichtLaden, ziel, zusatz, fahrzeug: fahrzeug.name, laden };
+  const ohneNavi = OHNE_NAVI_RX.test(gesamt);
+  zusatz = zusatz.replace(OHNE_NAVI_RX, "").replace(/\s+/g, " ").trim();
+  return { person, nichtLaden, ziel, zusatz, fahrzeug: fahrzeug.name, laden, ohneNavi };
 }
 
 // Titel so, wie fahrtenkalender.fahrt_speichern ihn schreibt
-export function titelBauen(person, nichtLaden, ziel, zusatz, fahrzeug, fahrzeuge) {
+export function titelBauen(person, nichtLaden, ziel, zusatz, fahrzeug, fahrzeuge, ohneNavi = false) {
   const l = fahrzeugeAus(fahrzeuge);
   const f = l.find((x) => x.name === fahrzeug) || l[0];
   const teile = [f.name];
@@ -287,6 +295,7 @@ export function titelBauen(person, nichtLaden, ziel, zusatz, fahrzeug, fahrzeuge
     else if (ziel > 0) teile.push(`${ziel}%`);
     else if (ziel < 0) teile.push("nach Strecke");
   }
+  if (ohneNavi) teile.push("ohne Navi");
   const z = String(zusatz || "").trim();
   if (z) teile.push(z);
   return teile.join(" ");
@@ -524,7 +533,7 @@ export function pkZeileHtml(x, m) {
   const busy = m.pkBusy ? " disabled" : "";
   return `<div class="ev pk${vorbei ? " vorbei" : ""}${info.nichtLaden || !info.laden ? " ohne" : ""}" style="--farbe:${farbeFuer(info.person, m.cfg)}">
   <div class="mitte">
-    <div class="z1"><span class="wer">${esc(info.person || "–")}</span><span class="badge${!info.laden ? " as" : info.nichtLaden ? " nl" : info.ziel >= 0 ? " ld" : ""}">${esc(ladeText(info, m.mehrereLadend))}</span>${info.zusatz ? `<span class="zusatz">${esc(info.zusatz)}</span>` : ""}</div>
+    <div class="z1"><span class="wer">${esc(info.person || "–")}</span><span class="badge${!info.laden ? " as" : info.nichtLaden ? " nl" : info.ziel >= 0 ? " ld" : ""}">${esc(ladeText(info, m.mehrereLadend))}</span>${info.ohneNavi ? `<span class="zusatz">ohne Navi</span>` : ""}${info.zusatz ? `<span class="zusatz">${esc(info.zusatz)}</span>` : ""}</div>
     <div class="z2">${icon(x.umfang === "serie" || x.umfang === "ab_hier" ? "mdi:repeat" : "mdi:calendar")}<span>${esc(wann)}</span></div>
     ${x.ort ? `<div class="z2">${icon(fv ? "mdi:star" : "mdi:map-marker")}<span title="${esc(x.ort)}">${esc(fv ? fv.name : x.ort)}</span></div>` : ""}
     <div class="z3">gelöscht ${gel ? esc(datumKurz(gel.datum) + " " + gel.zeit) : ""}${bis ? " · wiederherstellbar bis " + esc(datumKurz(bis.datum)) : ""}${vorbei ? " · liegt in der Vergangenheit" : ""}</div>
@@ -565,7 +574,7 @@ export function zeileHtml(ev, m) {
   return `<div class="ev${vorbei ? " vorbei" : ""}${ev.nichtLaden || !ev.laden ? " ohne" : ""}" style="--farbe:${farbeFuer(ev.person, m.cfg)}" data-a="ev" data-k="${esc(ev.key)}" role="button" tabindex="0">
   <div class="zeit">${zeit}</div>
   <div class="mitte">
-    <div class="z1"><span class="wer">${esc(ev.person || "–")}</span><span class="badge${!ev.laden ? " as" : ev.nichtLaden ? " nl" : ev.ziel >= 0 ? " ld" : ""}">${esc(ladeText(ev, m.mehrereLadend))}</span>${ev.zusatz ? `<span class="zusatz">${esc(ev.zusatz)}</span>` : ""}</div>
+    <div class="z1"><span class="wer">${esc(ev.person || "–")}</span><span class="badge${!ev.laden ? " as" : ev.nichtLaden ? " nl" : ev.ziel >= 0 ? " ld" : ""}">${esc(ladeText(ev, m.mehrereLadend))}</span>${ev.ohneNavi ? `<span class="zusatz">ohne Navi</span>` : ""}${ev.zusatz ? `<span class="zusatz">${esc(ev.zusatz)}</span>` : ""}</div>
     ${ev.ort ? `<div class="z2">${icon(fv ? "mdi:star" : "mdi:map-marker")}<span title="${esc(ev.ort)}">${esc(fv ? fv.name : ev.ort)}</span></div>` : ""}
     ${regel ? `<div class="z2">${icon("mdi:repeat")}<span>${esc(regel)}</span></div>` : ""}
     ${ev.notiz ? `<div class="z3">${esc(ev.notiz)}</div>` : ""}
@@ -749,6 +758,9 @@ ${m.pkAktiv ? `<div class="info klein">Gelöschte Fahrten lassen sich ${m.pkTage
   }
   html += `<div class="zeile"><label>Fahrziel</label><input class="voll" type="text" data-f="ort" value="${esc(f.ort)}" placeholder="Adresse, Ort oder Favorit" list="fk-orte" autocomplete="off"></div>`;
   html += `<datalist id="fk-orte">${ortDatalist(d, m)}</datalist><div class="ortextra">${ortExtraHtml(d, m)}</div>`;
+  if (m.cfg.navigation || f.ohneNavi) {
+    html += `<label class="schalter"><input type="checkbox" data-f="navi"${f.ohneNavi ? "" : " checked"}><span>Navigation</span><small>${esc(m.cfg.hinweis_navigation || NAVI_TEXT)}</small></label>`;
+  }
   html += `<div class="zeile"><label>Notiz</label><input class="voll" type="text" data-f="notiz" value="${esc(f.notiz)}" placeholder="optional"></div>`;
   if (f.zusatz) html += `<div class="zeile"><label>Im Titel</label><input class="voll" type="text" data-f="zusatz" value="${esc(f.zusatz)}"></div>`;
   if (zeigeWdh) {
@@ -758,7 +770,7 @@ ${m.pkAktiv ? `<div class="info klein">Gelöschte Fahrten lassen sich ${m.pkTage
       html += `<div class="info">Ändern sich Uhrzeit, Dauer oder Wiederholung der ganzen Serie, setzt ${m.google ? "Google" : "der Kalender"} einzeln geänderte und übersprungene Termine zurück.</div>`;
     }
   }
-  html += `<div class="info klein">Titel im Kalender: <b class="vorschau">${esc(titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, m.fahrzeuge))}</b></div>`;
+  html += `<div class="info klein">Titel im Kalender: <b class="vorschau">${esc(titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, m.fahrzeuge, f.ohneNavi))}</b></div>`;
   if (d.fehler) html += `<div class="fehler">${esc(d.fehler)}</div>`;
   html += `</div><div class="fuss">
   ${neu ? "" : `<button class="btn rot" data-a="loeschen"${busy}>${icon("mdi:delete")} Löschen</button>`}
@@ -1304,7 +1316,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         fehler: "",
         f: {
           person: this._letztePerson(), fahrzeug: this._fahrzeuge[0].name, datum: d, zeit, ganztag: false, dauerH: 2, nichtLaden: false,
-          ziel: this._ladezielStandard(), ort: "", notiz: "", zusatz: "",
+          ziel: this._ladezielStandard(), ort: "", notiz: "", zusatz: "", ohneNavi: false, navi: true,
           wdh: "", intervall: 1, tage: [], monatlich: "tag", ende: "nie", bis: dAdd(d, 91), anzahl: 10,
           umfang: "einzeln", wdhGeaendert: false, unbekannt: false, rruleOrig: "",
         },
@@ -1332,6 +1344,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
           datum: ev.datum, zeit: ev.zeit || m.abfahrtStd, ganztag: ev.ganztag,
           dauerH: Math.round((ev.dauerMin / 60) * 100) / 100, nichtLaden: ev.nichtLaden,
           ziel: ev.nichtLaden ? 0 : ev.ziel, ort: ev.ort, notiz: ev.notiz, zusatz: ev.zusatz,
+          ohneNavi: !!ev.ohneNavi, navi: !ev.ohneNavi,
           wdh: r.wdh, intervall: r.intervall, tage: r.tage, monatlich: r.monatlich, ende: r.ende,
           bis: r.bis || dAdd(ev.datum, 91), anzahl: r.anzahl,
           umfang: "einzeln", wdhGeaendert: false, unbekannt: r.unbekannt, rruleOrig: rrule,
@@ -1406,7 +1419,8 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       if (k === "wdh" && wert === "WEEKLY" && (!f.tage.length || f.tage.length === 7) && f.datum) f.tage = [CODES[dWt(f.datum)]];
       if (k === "wdh" && wert === "DAILY") f.tage = [...CODES];
       if (k === "ziel") f.ziel = parseInt(wert, 10) || 0;
-      if (k === "person" || k === "zusatz" || k === "ziel" || k === "nichtLaden") this._vorschau();
+      if (k === "navi") f.ohneNavi = !wert;
+      if (k === "person" || k === "zusatz" || k === "ziel" || k === "nichtLaden" || k === "navi") this._vorschau();
       if (k === "ort") this._ortAnzeige();
       // Felder, die andere Felder ein- oder ausblenden: neu zeichnen (beim Tippen in Textfeldern nicht)
       if (geaendert && ["ganztag", "nichtLaden", "wdh", "ende", "datum", "intervall", "ziel", "monatlich"].includes(k)) this._dialogRender(false);
@@ -1416,7 +1430,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       if (!this._dlgHost || !this._dlg) return;
       const f = this._dlg.f;
       const el = this._dlgHost.shadowRoot.querySelector(".vorschau");
-      if (el) el.textContent = titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, this._fahrzeuge);
+      if (el) el.textContent = titelBauen(f.person, f.nichtLaden, Number(f.ziel) || 0, f.zusatz, f.fahrzeug, this._fahrzeuge, f.ohneNavi);
     }
 
     _ortAnzeige() {
@@ -1531,6 +1545,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         ganztag: !!f.ganztag,
         dauer: Math.max(15, Math.round((Number.isFinite(dauerH) && dauerH > 0 ? dauerH : 2) * 60)),
         nicht_laden: laden && !!f.nichtLaden,
+        ohne_navi: !!f.ohneNavi,
         ziel: !laden || f.nichtLaden ? 0 : parseInt(f.ziel, 10) || 0,
         ort: ortFuerTermin(f.ort, d.favListe || this._modell().favoriten),
         notiz: String(f.notiz || "").trim(),

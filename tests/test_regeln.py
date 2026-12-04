@@ -46,6 +46,14 @@ def test_titel(laden: bool, person: str, nicht_laden: bool, ziel: int, zusatz: s
     assert regeln.titel_bauen(fahrzeug, laden, person, nicht_laden, ziel, zusatz) == titel
 
 
+def test_titel_ohne_navi() -> None:
+    assert regeln.titel_bauen("E-Auto", True, "Alex", False, 80, "", True) == "E-Auto Alex 80% ohne Navi"
+    assert regeln.titel_bauen("E-Auto", True, "Kim", True, 0, "Elternabend", True) == (
+        "E-Auto Kim zuhause nur Sonne ohne Navi Elternabend"
+    )
+    assert regeln.titel_bauen("Benziner", False, "Kim", False, 0, "", True) == "Benziner Kim ohne Navi"
+
+
 def test_regel_bauen() -> None:
     tag = date(2026, 12, 3)  # Donnerstag
     assert regeln.regel_bauen("WEEKLY", 1, [], "tag", "nie", "", 10, tag, False, Z) == "FREQ=WEEKLY;BYDAY=TH"

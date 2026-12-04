@@ -20,7 +20,9 @@ the charge target. German user interface.*
   übersprungene Serientermine und „ab hier“ beendete Serien; direkt nach dem Löschen gibt es „Rückgängig“.
 - **Titel nach Konvention**: `<Fahrzeug> <Person> <Ladeziel>%`, `… zuhause nur Sonne` (kein Netzstrom),
   `… nach Strecke` (Ladeziel aus der Strecke) oder ohne Ladeteil bei Fahrzeugen ohne Ladeplanung,
-  z. B. `E-Auto Alex 80%`, `E-Auto Kim zuhause nur Sonne`, `Benziner Alex`.
+  z. B. `E-Auto Alex 80%`, `E-Auto Kim zuhause nur Sonne`, `Benziner Alex`; mit der Kartenoption `navigation: true`
+  dazu `… ohne Navi`, wenn der Schalter „Navigation“ für eine Fahrt aus ist (für eigene Automationen, die sonst die
+  Navigation starten).
 - **Ereignis nach jeder Änderung** (Standard `fahrtenkalender_geaendert`, frei wählbar) – damit eine Ladeplanung
   sofort neu rechnen kann.
 
@@ -72,6 +74,8 @@ Alles lässt sich später unter **Konfigurieren** ändern.
 | `aktualisieren_dienst` | `fahrtenkalender.neu_laden` | was ⟳ ausführt (z. B. ein eigenes Skript) |
 | `hinweis_ohne_laden` | „<Fahrzeug>: keine Ladeplanung für diese Fahrt.“ | Text bei Fahrzeugen ohne Ladeplanung |
 | `hinweis_nur_sonne` | „kein Netzstrom für diese Fahrt (z. B. Laden am Ziel) …“ | Erklärung unter „Zuhause nur Sonne“ |
+| `navigation` | `false` | Schalter „Navigation“ je Fahrt im Formular; aus = „ohne Navi“ im Titel |
+| `hinweis_navigation` | „aus = „ohne Navi“ im Titel …“ | Erklärung unter „Navigation“ |
 
 Die Karte lädt neu nach jeder eigenen Änderung, wenn eine Fahrt auf einem anderen Gerät über die Integration geändert
 wurde, alle 10 Minuten und beim Zurückkehren zur Seite. Ältere Titel, die nur mit dem ersten Wort eines Fahrzeugs

@@ -46,6 +46,9 @@ fahrt_speichern:
     nicht_laden:
       selector:
         boolean:
+    ohne_navi:
+      selector:
+        boolean:
     ziel:
       example: 80
       selector:

@@ -123,6 +123,10 @@
           "name": "Solar only at home",
           "description": "No grid power for this trip (vehicles with charge planning only)."
         },
+        "ohne_navi": {
+          "name": "Without navigation",
+          "description": "Adds “ohne Navi” to the title: no automatic navigation for this trip."
+        },
         "ziel": {
           "name": "Charge target",
           "description": "In % (10–100); -1 = by distance, 0 = none (counts as 100 %)."

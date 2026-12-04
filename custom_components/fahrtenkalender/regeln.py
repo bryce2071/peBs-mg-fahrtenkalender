@@ -96,10 +96,12 @@ def regel_text(rrule: Any) -> str:
     return txt
 
 
-def titel_bauen(fahrzeug: str, laden: bool, person: str, nicht_laden: bool, ziel: int, zusatz: str) -> str:
+def titel_bauen(
+    fahrzeug: str, laden: bool, person: str, nicht_laden: bool, ziel: int, zusatz: str, ohne_navi: bool = False
+) -> str:
     """Titel nach Konvention, z. B. „E-Auto Alex 80%“, „E-Auto Alex zuhause nur Sonne“, „E-Auto Alex nach Strecke“
     (Ladeziel aus der Strecke, ziel < 0), „E-Auto Alex“ (ohne Angabe, zählt als 100 %) oder „Benziner Alex“
-    (Fahrzeug ohne Ladeplanung)."""
+    (Fahrzeug ohne Ladeplanung). ohne_navi hängt „ohne Navi“ an (für diese Fahrt keine automatische Navigation)."""
     teile = [str(fahrzeug or "").strip()]
     if p := str(person or "").strip():
         teile.append(p)
@@ -110,6 +112,8 @@ def titel_bauen(fahrzeug: str, laden: bool, person: str, nicht_laden: bool, ziel
             teile.append(f"{ziel}%")
         elif ziel < 0:
             teile.append("nach Strecke")
+    if ohne_navi:
+        teile.append("ohne Navi")
     if z := str(zusatz or "").strip():
         teile.append(z)
     return " ".join(t for t in teile if t)

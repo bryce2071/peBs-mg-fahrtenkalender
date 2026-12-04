@@ -286,10 +286,13 @@ class FahrtenKalenderKern:
             try:
                 ganz = ja(d.get("ganztag", False))
                 ohne = ja(d.get("nicht_laden", False))
+                ohne_navi = ja(d.get("ohne_navi", False))
                 z = zahl(d.get("ziel", 0), 0)
                 z = -1 if z < 0 else (0 if z == 0 else max(10, min(100, z)))
                 fz = self._fahrzeug(d.get("fahrzeug"))
-                summary = titel_bauen(fz["name"], fz["laden"], self._person(d.get("person")), ohne, z, d.get("zusatz"))
+                summary = titel_bauen(
+                    fz["name"], fz["laden"], self._person(d.get("person")), ohne, z, d.get("zusatz"), ohne_navi
+                )
                 try:
                     tag = date.fromisoformat(str(d.get("datum", ""))[:10])
                 except ValueError as err:

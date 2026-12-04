@@ -70,6 +70,8 @@ async def test_titel_varianten(umgebung_bauen: Any) -> None:
         ({"ziel": 0}, "E-Auto Alex"),  # ohne Person: die erste
         ({"person": "Kim", "fahrzeug": "benziner", "ziel": 80, "zusatz": "Ausflug"}, "Benziner Kim Ausflug"),
         ({"person": "Kim", "fahrzeug": "E-Auto", "ganztag": True}, "E-Auto Kim"),
+        ({"person": "Kim", "ziel": 80, "ohne_navi": True}, "E-Auto Kim 80% ohne Navi"),
+        ({"person": "Kim", "fahrzeug": "benziner", "ohne_navi": "true"}, "Benziner Kim ohne Navi"),
     ]
     for daten, titel in faelle:
         antwort = await u.dienst("fahrt_speichern", datum="2026-12-05", zeit="08:00", **daten)
