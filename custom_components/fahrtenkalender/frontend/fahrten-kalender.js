@@ -35,7 +35,7 @@
  *                               Automationen, die sonst Google Maps starten)
  *   hinweis_navigation: "…"     Erklärung unter „Navigation“
  */
-const FK_VERSION = "1.10.0";
+const FK_VERSION = "1.11.0";
 const DOMAIN = "fahrtenkalender";
 const WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const WT_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -558,6 +558,39 @@ function icon(name) {
   return `<ha-icon icon="${name}"></ha-icon>`;
 }
 
+// Zugeklappte Erklärung; ob offen oder zu, merkt sich die Karte in m.hilfeOffen. Leere Punkte (false, "") fallen weg.
+export function hilfeHtml(m, key, titel, punkte, nachsatz = "") {
+  const offen = m.hilfeOffen && m.hilfeOffen.has(key);
+  return `<details class="pebs-hilfe" data-hilfe="${key}"${offen ? " open" : ""}><summary>${icon("mdi:help-circle-outline")}<span>${titel}</span><span class="pebs-hilfe-pfeil">${icon("mdi:chevron-down")}</span></summary><div class="pebs-hilfe-text"><ul>${punkte.filter(Boolean).map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div></details>`;
+}
+
+export function hilfeAllgemeinHtml(m) {
+  const fz = (m.fahrzeuge || []).find((x) => x.laden) || (m.fahrzeuge || [])[0] || { name: "E-Auto" };
+  const person = ((m.cfg && m.cfg.personen) || [])[0] || "Alex";
+  const beispiel = esc(`${fz.name} ${person} 80%`);
+  return hilfeHtml(m, "allgemein", "Wichtig zu wissen", [
+    `Die Fahrten stehen in einem Kalender von Home Assistant${m.google ? " (Google-Kalender)" : ""}. Der Titel sagt, wer mit welchem Fahrzeug fährt und – bei Fahrzeugen mit Ladeplanung – wie weit geladen werden soll, z. B. „${beispiel}“. So liest die Ladeplanung die Fahrten direkt aus dem Kalender.`,
+    `Statt einer Prozentzahl geht auch „nach Strecke“ (Ladeziel aus der Strecke) oder „zuhause nur Sonne“: kein Netzstrom für diese Fahrt, etwa weil am Ziel geladen wird – Sonnenüberschuss lädt trotzdem.`,
+    `Nach jeder Änderung meldet die Integration das sofort, damit die Ladeplanung neu rechnet. Die Karte lädt nach jeder Änderung – auch von anderen Geräten –, alle 10 Minuten und beim Zurückkehren zur Seite; ⟳ holt die Termine sofort.`,
+    m.pkAktiv ? `Gelöschte Fahrten bleiben ${m.pkTage} Tage im Papierkorb (Symbol oben mit der Anzahl) und lassen sich wiederherstellen; direkt nach dem Löschen gibt es zusätzlich „Rückgängig“.` : "",
+  ]);
+}
+
+export function hilfeAnsichtHtml(m) {
+  const titel = "So funktioniert's";
+  if (m.ansicht === "geloescht") return hilfeHtml(m, "geloescht", titel, [
+    `Hier stehen gelöschte Fahrten, übersprungene Serientermine und „ab hier“ beendete Serien – ${m.pkTage} Tage lang.`,
+    m.google ? `„Wiederherstellen“ holt die Fahrt im Google-Kalender zurück, samt Serie.` : `„Wiederherstellen“ legt die Fahrt im Kalender neu an.`,
+    `Das Papierkorb-Symbol oben führt zurück zur vorigen Ansicht.`,
+  ]);
+  return hilfeHtml(m, "ansicht", titel, [
+    `„Liste“ zeigt die nächsten Tage (Zeitraum oben wählbar), „Monat“ ein Monatsraster – einen Tag antippen zeigt seine Fahrten.`,
+    `„+ Fahrt“: Datum, Uhrzeit oder ganztägig, wer fährt, Fahrzeug, Ladeziel, Fahrziel und Notiz – auf Wunsch als Serie (täglich, auch nur an bestimmten Wochentagen wie Mo–Fr, wöchentlich, monatlich, jährlich; Ende am Datum oder nach Anzahl). 🔁 markiert Serien.`,
+    `Fahrziel schnell wählen: ★-Favoriten (kurze Namen, auf allen Geräten gleich) und zuletzt genutzte Ziele zum Antippen. Im Termin steht immer die volle Adresse – für Route und Navigation.`,
+    `Fahrt antippen = bearbeiten. Bei Serien wählst du „nur dieser Termin“ oder „ganze Serie“; beim Löschen „nur diesen Termin (überspringen)“, „diesen und alle folgenden“ oder „ganze Serie“.`,
+  ]);
+}
+
 // ---------- Darstellung (liefert HTML-Text) ----------
 
 export function farbeFuer(person, cfg) {
@@ -663,7 +696,8 @@ export function karteHtml(m) {
   <button class="knopf" data-a="neu">${icon("mdi:plus")}Fahrt</button>
 </div>
 ${status}
-<div class="inhalt">${imPk ? geloeschtHtml(m) : m.ansicht === "monat" ? monatHtml(m) : listeHtml(m)}</div>
+${hilfeAllgemeinHtml(m)}
+<div class="inhalt">${hilfeAnsichtHtml(m)}${imPk ? geloeschtHtml(m) : m.ansicht === "monat" ? monatHtml(m) : listeHtml(m)}</div>
 </ha-card>`;
 }
 
@@ -847,6 +881,16 @@ ha-icon { --mdc-icon-size: 20px; }
 .knopf.wh { flex: none; font-size: .85em; padding: 6px 12px 6px 8px; }
 .knopf[disabled], button.klein[disabled] { opacity: .5; cursor: default; }
 .status button.klein { margin-left: 6px; }
+details.pebs-hilfe { border: 1px dashed var(--divider-color); border-radius: 10px; padding: 6px 10px; margin: 8px 0; }
+details.pebs-hilfe > summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: center; color: var(--primary-color); font-size: .9em; font-weight: 500; }
+details.pebs-hilfe > summary::-webkit-details-marker { display: none; }
+details.pebs-hilfe > summary ha-icon { --mdc-icon-size: 18px; flex: none; }
+details.pebs-hilfe .pebs-hilfe-pfeil { margin-left: auto; display: inline-flex; transition: transform .2s; }
+details.pebs-hilfe[open] .pebs-hilfe-pfeil { transform: rotate(180deg); }
+.pebs-hilfe-text { font-size: .88em; line-height: 1.45; padding-top: 6px; color: var(--primary-text-color); }
+.pebs-hilfe-text ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+.pebs-hilfe-text p { margin: 6px 0 0; }
+.pebs-hilfe-text b { font-weight: 500; }
 `;
 
 const DIALOG_CSS = `
@@ -942,6 +986,16 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       this._intFehler = "";
       this._intZeit = 0;
       this._fahrzeuge = fahrzeugeAus([]);
+      this._hilfeOffen = new Set(); // offene Erklärungen (data-hilfe)
+      // Der Klick merkt den neuen Zustand sofort (falls gleich neu gezeichnet wird), „toggle“ gleicht danach ab.
+      this.shadowRoot.addEventListener("click", (e) => {
+        const d = e.target && e.target.closest ? e.target.closest("summary")?.parentElement : null;
+        if (d && d.dataset && d.dataset.hilfe) { if (d.open) this._hilfeOffen.delete(d.dataset.hilfe); else this._hilfeOffen.add(d.dataset.hilfe); }
+      }, true);
+      this.shadowRoot.addEventListener("toggle", (e) => {
+        const d = e.target;
+        if (d && d.dataset && d.dataset.hilfe) { if (d.open) this._hilfeOffen.add(d.dataset.hilfe); else this._hilfeOffen.delete(d.dataset.hilfe); }
+      }, true);
       this.shadowRoot.addEventListener("click", (e) => this._klick(e));
       this.shadowRoot.addEventListener("change", (e) => this._aenderung(e));
       this.shadowRoot.addEventListener("keydown", (e) => {
@@ -1176,6 +1230,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         rueckId: this._rueckId,
         meldungFehler: this._meldungFehler,
         ansichtVorher: this._ansichtVorher,
+        hilfeOffen: this._hilfeOffen,
       };
     }
 
