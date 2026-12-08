@@ -35,7 +35,7 @@
  *                               Automationen, die sonst Google Maps starten)
  *   hinweis_navigation: "…"     Erklärung unter „Navigation“
  */
-const FK_VERSION = "1.11.0";
+const FK_VERSION = "1.12.0";
 const DOMAIN = "fahrtenkalender";
 const WT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const WT_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -401,7 +401,7 @@ export function ortExtraHtml(d, m) {
       `<button class="ort leise${ortNorm(f.ort) === ortNorm(x.ort) ? " an" : ""}" data-a="ortWahl" data-v="${esc(x.ort)}" title="${esc(x.ort)}">${esc(ortKurz(x.ort))}</button>`).join("")}</div>`;
   }
   if (d.favForm) {
-    h += `<div class="zeile favform"><label>Name</label><input type="text" class="voll" data-f="favName" value="${esc(f.favName || "")}" maxlength="40" placeholder="kurz, z. B. Oma" enterkeyhint="done"><button class="btn haupt" data-a="favSpeichern"${busy}>${d.favBusy ? "…" : "Merken"}</button><button class="btn" data-a="favAbbr"${busy}>Abbrechen</button></div>`;
+    h += `<div class="zeile favform"><label>Name</label><input type="text" class="voll" data-f="favName" value="${esc(f.favName || "")}" maxlength="40" placeholder="kurz, z. B. Oma" enterkeyhint="done"><button class="btn haupt" data-a="favSpeichern"${busy}>Merken</button><button class="btn" data-a="favAbbr"${busy}>Abbrechen</button></div>`;
   }
   const ziel = aktiv ? aktiv.ort : String(f.ort || "").trim();
   const knoepfe = [];
@@ -573,6 +573,7 @@ export function hilfeAllgemeinHtml(m) {
     `Statt einer Prozentzahl geht auch „nach Strecke“ (Ladeziel aus der Strecke) oder „zuhause nur Sonne“: kein Netzstrom für diese Fahrt, etwa weil am Ziel geladen wird – Sonnenüberschuss lädt trotzdem.`,
     `Nach jeder Änderung meldet die Integration das sofort, damit die Ladeplanung neu rechnet. Die Karte lädt nach jeder Änderung – auch von anderen Geräten –, alle 10 Minuten und beim Zurückkehren zur Seite; ⟳ holt die Termine sofort.`,
     m.pkAktiv ? `Gelöschte Fahrten bleiben ${m.pkTage} Tage im Papierkorb (Symbol oben mit der Anzahl) und lassen sich wiederherstellen; direkt nach dem Löschen gibt es zusätzlich „Rückgängig“.` : "",
+    `<b>Speichern:</b> Der Knopf in der Maske (Speichern, Merken) blinkt „Wird gespeichert …“. Danach schließt sich die Maske und die Karte meldet, was eingetragen ist – klappt es nicht, bleibt sie offen, der Knopf zeigt rot „✗ Nicht gespeichert“ und der Grund steht in der Maske.`,
   ]);
 }
 
@@ -810,7 +811,7 @@ ${m.pkAktiv ? `<div class="info klein">Gelöschte Fahrten lassen sich ${m.pkTage
   ${neu ? "" : `<button class="btn rot" data-a="loeschen"${busy}>${icon("mdi:delete")} Löschen</button>`}
   <span class="spacer"></span>
   <button class="btn" data-a="zu"${busy}>Abbrechen</button>
-  <button class="btn haupt" data-a="speichern"${busy}>${d.busy ? "Speichere …" : "Speichern"}</button>
+  <button class="btn haupt" data-a="speichern"${busy}>Speichern</button>
 </div>`;
   return html;
 }
@@ -967,8 +968,180 @@ function gemerkt(k) {
 
 // ---------- Karte ----------
 
+// ------------------------------------------------------------------ Rückmeldung beim Speichern (gleich in allen peBs-Karten)
+// Der gedrückte Knopf blinkt „Wird gespeichert …“, danach steht dort „✓ Gespeichert“ oder „✗ Nicht gespeichert“ mit dem
+// Grund darunter. Der Zustand hängt am Merkmal des Knopfs (Aktion, Formular, Kennung, Beschriftung) und übersteht so
+// das Neuzeichnen der Karte. arbeit() meldet: false = nicht gespeichert, Text = nicht gespeichert mit Grund,
+// Fehler werfen = nicht gespeichert mit Fehlertext, null = abgebrochen bzw. Rückfrage (keine Anzeige),
+// alles andere = gespeichert.
+class PebsSpeichern {
+  constructor(wurzel) {
+    this.wurzel = wurzel;
+    this.stand = null;
+    this.geaendert = new Set();
+    try {
+      const blatt = new CSSStyleSheet();
+      blatt.replaceSync(PebsSpeichern.STIL);
+      wurzel.adoptedStyleSheets = [...wurzel.adoptedStyleSheets, blatt];
+    } catch (e) {
+      /* ohne eigenen Stil: nur der Text am Knopf wechselt */
+    }
+    this.beobachter = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => this.anwenden());
+  }
+
+  static merkmal(knopf) {
+    const attr = (el) => [...el.attributes]
+      .filter((a) => /^(data-|id$|name$|value$|type$)/.test(a.name))
+      .map((a) => `${a.name}=${a.value}`).join(",");
+    const teile = [`${knopf.tagName}[${attr(knopf)}]`];
+    const form = knopf.closest("form");
+    if (form) {
+      teile.push(`form[${attr(form)}]`);
+      form.querySelectorAll('input[type="hidden"]').forEach((i) => teile.push(`${i.name}=${i.value}`));
+    }
+    for (let el = knopf.parentElement; el; el = el.parentElement) {
+      const d = el.dataset || {};
+      if (el !== form && (d.id || d.key || d.uid)) {
+        teile.push(`${el.tagName}[${d.id || ""},${d.key || ""},${d.uid || ""}]`);
+        break;
+      }
+    }
+    teile.push(knopf._pebsSp ? knopf._pebsSp.text : (knopf.textContent || "").trim());
+    return teile.join("|");
+  }
+
+  // arbeit ausführen und den Stand am Knopf zeigen; texte: {laeuft, ok, fehler} ersetzt die Standardtexte
+  async speichern(knopf, arbeit, texte = {}) {
+    if (!knopf || !knopf.isConnected) return arbeit();
+    const merkmal = PebsSpeichern.merkmal(knopf);
+    if (this.stand && this.stand.merkmal === merkmal && this.stand.phase === "laeuft") return undefined; // läuft schon
+    this.beenden();
+    const s = {
+      merkmal, phase: "laeuft", grund: "",
+      texte: { laeuft: "Wird gespeichert …", ok: "✓ Gespeichert", fehler: "✗ Nicht gespeichert", ...texte },
+    };
+    this.stand = s;
+    this.anwenden();
+    const beginn = Date.now();
+    let ergebnis;
+    let grund = "";
+    try {
+      ergebnis = await arbeit();
+    } catch (e) {
+      ergebnis = false;
+      grund = String(e?.message || e || "");
+    }
+    if (ergebnis === null && !grund) {
+      if (this.stand === s) this.beenden();
+      return null;
+    }
+    if (typeof ergebnis === "string") grund = ergebnis;
+    const ok = ergebnis !== false && typeof ergebnis !== "string" && !grund;
+    const rest = 450 - (Date.now() - beginn); // „Wird gespeichert …“ kurz sichtbar lassen
+    if (rest > 0) await new Promise((fertig) => setTimeout(fertig, rest));
+    if (this.stand !== s) return ergebnis;
+    s.phase = ok ? "ok" : "fehler";
+    s.grund = ok ? "" : grund;
+    this.anwenden();
+    clearTimeout(this.uhr);
+    this.uhr = setTimeout(() => {
+      if (this.stand === s) this.beenden();
+    }, ok ? 2500 : 6000);
+    return ergebnis;
+  }
+
+  anwenden() {
+    const s = this.stand;
+    if (!s || !this.wurzel) return;
+    this.beobachter?.disconnect();
+    try {
+      for (const k of this.wurzel.querySelectorAll("button")) {
+        const merk = k._pebsSp ? k._pebsSp.merkmal : PebsSpeichern.merkmal(k);
+        if (merk === s.merkmal) this.zeigen(k, s);
+      }
+    } finally {
+      this.beobachter?.observe(this.wurzel, { childList: true, subtree: true });
+    }
+  }
+
+  zeigen(k, s) {
+    if (!k._pebsSp) {
+      k._pebsSp = { merkmal: s.merkmal, html: k.innerHTML, text: (k.textContent || "").trim(), phase: "" };
+      this.geaendert.add(k);
+    }
+    if (k._pebsSp.phase === s.phase) return;
+    k._pebsSp.phase = s.phase;
+    k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+    k.classList.add(`pebs-sp-${s.phase}`);
+    k.textContent = s.texte[s.phase];
+    if (s.phase === "laeuft") k.setAttribute("aria-busy", "true");
+    else k.removeAttribute("aria-busy");
+    // Liegt der Knopf nach dem Neuzeichnen in einem zugeklappten Bereich, steht der Stand an dessen Überschrift
+    let zu = null;
+    for (let el = k.parentElement; el && el !== this.wurzel; el = el.parentElement) {
+      if (el.tagName === "DETAILS" && !el.open) zu = el;
+    }
+    const ueberschrift = zu && zu.querySelector(":scope > summary");
+    k._pebsSpMarke?.remove();
+    k._pebsSpMarke = null;
+    if (ueberschrift) {
+      const m = document.createElement("span");
+      m.className = `pebs-sp-marke pebs-sp-${s.phase}`;
+      m.textContent = s.texte[s.phase];
+      ueberschrift.appendChild(m);
+      k._pebsSpMarke = m;
+    }
+    k._pebsSpGrund?.remove();
+    if (s.phase === "fehler" && s.grund) {
+      const g = document.createElement("span");
+      g.className = "pebs-sp-grund";
+      g.setAttribute("role", "alert");
+      g.textContent = s.grund;
+      if (k.parentElement) k.parentElement.appendChild(g); // unter die Knopfreihe, nicht zwischen die Knöpfe
+      else k.insertAdjacentElement("afterend", g);
+      k._pebsSpGrund = g;
+    }
+  }
+
+  beenden() {
+    clearTimeout(this.uhr);
+    this.stand = null;
+    this.beobachter?.disconnect();
+    for (const k of this.geaendert) {
+      k._pebsSpGrund?.remove();
+      k._pebsSpMarke?.remove();
+      if (k.isConnected && k._pebsSp) {
+        k.innerHTML = k._pebsSp.html;
+        k.classList.remove("pebs-sp-laeuft", "pebs-sp-ok", "pebs-sp-fehler");
+        k.removeAttribute("aria-busy");
+      }
+      delete k._pebsSp;
+      delete k._pebsSpGrund;
+      delete k._pebsSpMarke;
+    }
+    this.geaendert.clear();
+  }
+}
+PebsSpeichern.STIL = `
+  .pebs-sp-laeuft { pointer-events:none; cursor:progress; animation:pebs-sp-blinken .9s ease-in-out infinite; }
+  .pebs-sp-ok { background:var(--success-color, #43a047) !important; border-color:var(--success-color, #43a047) !important; color:#fff !important; }
+  .pebs-sp-fehler { background:var(--error-color, #db4437) !important; border-color:var(--error-color, #db4437) !important; color:#fff !important; }
+  .pebs-sp-marke { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:10px; font-size:.78rem; font-weight:600; vertical-align:middle; }
+  .pebs-sp-grund { display:block; flex-basis:100%; margin-top:4px; color:var(--error-color, #db4437); font-size:.8rem; line-height:1.3; }
+  @keyframes pebs-sp-blinken { 50% { opacity:.35; } }
+  @media (prefers-reduced-motion: reduce) { .pebs-sp-laeuft { animation:none; opacity:.6; } }
+`;
+
 if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" && !customElements.get("fahrten-kalender")) {
   class FahrtenKalender extends HTMLElement {
+    // Rückmeldung beim Speichern in der Maske (Knopf blinkt, dann ✓ oder ✗); die Maske wird jedes Mal neu angelegt
+    get _spDlg() {
+      const wurzel = this._dlgHost && this._dlgHost.shadowRoot;
+      if (!wurzel) return null;
+      if (!this.__spDlg || this.__spDlg.wurzel !== wurzel) this.__spDlg = new PebsSpeichern(wurzel);
+      return this.__spDlg;
+    }
+
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
@@ -1419,7 +1592,12 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         root.addEventListener("input", (e) => this._dlgFeld(e, false));
         root.addEventListener("keydown", (e) => {
           const el = e.composedPath()[0];
-          if (e.key === "Enter" && el && el.dataset && el.dataset.f === "favName") { e.preventDefault(); this._favSpeichern(); }
+          if (e.key === "Enter" && el && el.dataset && el.dataset.f === "favName") {
+            e.preventDefault();
+            const knopf = root.querySelector('[data-a="favSpeichern"]');
+            if (knopf) this._spDlg.speichern(knopf, () => this._favSpeichern());
+            else this._favSpeichern();
+          }
         });
         this._esc = (e) => { if (e.key === "Escape" && this._dlg && !this._dlg.busy) this._dialogZu(); };
         document.addEventListener("keydown", this._esc);
@@ -1520,7 +1698,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
           f.wdhGeaendert = true;
         }
         this._dialogRender(false);
-      } else if (a === "speichern") this._speichern();
+      } else if (a === "speichern") this._spDlg.speichern(el, () => this._speichern());
       else if (a === "loeschen") { d.schritt = "loeschen"; d.fehler = ""; this._dialogRender(true); }
       else if (a === "zurueck") { d.schritt = "form"; d.fehler = ""; this._dialogRender(true); }
       else if (a === "del") this._loeschen(v);
@@ -1528,7 +1706,7 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       else if (a === "favNeu") { d.favForm = true; d.favFehler = ""; f.favName = ortKurz(f.ort, 40).replace(/…$/, ""); d.fokus = "favName"; this._dialogRender(false); }
       else if (a === "favAbbr") { d.favForm = false; d.favFehler = ""; this._dialogRender(false); }
       else if (a === "favEdit") { d.favEdit = !d.favEdit; d.favForm = false; d.favFehler = ""; this._dialogRender(false); }
-      else if (a === "favSpeichern") this._favSpeichern();
+      else if (a === "favSpeichern") this._spDlg.speichern(el, () => this._favSpeichern());
       else if (a === "favWeg") this._favLoeschen(v);
     }
 
@@ -1560,14 +1738,15 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       return ok;
     }
 
+    // Ergebnis für die Rückmeldung am Knopf: true = gemerkt, false = nicht (Grund steht in der Maske)
     _favSpeichern() {
       const d = this._dlg;
-      if (!d) return;
+      if (!d) return null;
       const name = String(d.f.favName || "").trim();
       const ort = String(d.f.ort || "").trim();
-      if (!ort) { d.favFehler = "Bitte zuerst ein Fahrziel eintragen."; this._dialogRender(false); return; }
-      if (!name) { d.favFehler = "Bitte einen kurzen Namen eingeben."; d.fokus = "favName"; this._dialogRender(false); return; }
-      this._favAufruf(this._dienstName("favorit_speichern"), { name, ort });
+      if (!ort) { d.favFehler = "Bitte zuerst ein Fahrziel eintragen."; this._dialogRender(false); return false; }
+      if (!name) { d.favFehler = "Bitte einen kurzen Namen eingeben."; d.fokus = "favName"; this._dialogRender(false); return false; }
+      return this._favAufruf(this._dienstName("favorit_speichern"), { name, ort });
     }
 
     _favLoeschen(name) {
@@ -1587,8 +1766,8 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       const neu = d.modus === "neu";
       const serie = !neu && d.ev.serie;
       const serieModus = serie && f.umfang === "serie";
-      if (!serieModus && !/^\d{4}-\d{2}-\d{2}$/.test(String(f.datum || ""))) { d.fehler = "Bitte ein Datum wählen."; this._dialogRender(false); return; }
-      if (!f.ganztag && !/^\d{2}:\d{2}/.test(String(f.zeit || ""))) { d.fehler = "Bitte eine Abfahrtszeit wählen."; this._dialogRender(false); return; }
+      if (!serieModus && !/^\d{4}-\d{2}-\d{2}$/.test(String(f.datum || ""))) { d.fehler = "Bitte ein Datum wählen."; this._dialogRender(false); return false; }
+      if (!f.ganztag && !/^\d{2}:\d{2}/.test(String(f.zeit || ""))) { d.fehler = "Bitte eine Abfahrtszeit wählen."; this._dialogRender(false); return false; }
       const dauerH = parseFloat(String(f.dauerH).replace(",", "."));
       const laden = fahrzeugLaden(f.fahrzeug, this._fahrzeuge);
       const daten = {
@@ -1629,11 +1808,13 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
         if (antwort.regel_text) text += " (" + antwort.regel_text + ")";
         if (antwort.ausnahmen_zurueckgesetzt) text += " – einzeln geänderte Termine gelten wieder wie die Serie";
         this._nachAenderung(text);
+        return true;
       } catch (err) {
-        if (!this._dlg) return;
+        if (!this._dlg) return null;
         d.busy = false;
         d.fehler = "Nicht gespeichert: " + ((err && err.message) || String(err));
         this._dialogRender(false);
+        return false;
       }
     }
 
