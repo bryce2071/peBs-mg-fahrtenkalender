@@ -5,7 +5,7 @@ from __future__ import annotations
 DOMAIN = "fahrtenkalender"
 NAME = "Fahrten-Kalender"
 GERAET = "Fahrten-Kalender"
-VERSION = "1.16.0"
+VERSION = "1.16.1"
 
 # Einstellungen (Optionen des Eintrags)
 OPT_KALENDER = "kalender"
