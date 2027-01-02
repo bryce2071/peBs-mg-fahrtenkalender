@@ -35,7 +35,7 @@
  *                               Automationen, die sonst Google Maps starten)
  *   hinweis_navigation: "…"     Erklärung unter „Navigation“
  */
-const FK_VERSION = "1.20.0";
+const FK_VERSION = "1.20.1";
 
 // ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
 // Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
@@ -601,6 +601,7 @@ export function hilfeAllgemeinHtml(m) {
   return hilfeHtml(m, "allgemein", "Wichtig zu wissen", [
     "<b>Einstellungen in Feldern (neu in 1.20):</b> Hinweistexte, übliche Abfahrt, Ladeziel und Startansicht änderst du so: Dashboard bearbeiten (Stift oben rechts), dann bei der Karte „Bearbeiten“. Alles steht dort in Feldern, ohne Code.",
     "<b>Fragezeichen über der Karte (neu in 1.19):</b> Alle Erklärungen stehen hinter dem Fragezeichen rechts über der Karte – oben die zur gerade gezeigten Ansicht (Liste, Monat oder gelöschte Fahrten), darunter das Allgemeine. Ein Tipp auf das Fragezeichen oder auf die grüne Zeile oben oder unten schließt sie wieder. In der Karte selbst stehen sie nicht mehr.",
+    "<b>Auf- und Zuklappen (neu in 1.19):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“.",
     `Die Fahrten stehen in einem Kalender von Home Assistant${m.google ? " (Google-Kalender)" : ""}. Der Titel sagt, wer mit welchem Fahrzeug fährt und – bei Fahrzeugen mit Ladeplanung – wie weit geladen werden soll, z. B. „${beispiel}“. So liest die Ladeplanung die Fahrten direkt aus dem Kalender.`,
     `Statt einer Prozentzahl geht auch „nach Strecke“ (Ladeziel aus der Strecke) oder „zuhause nur Sonne“: kein Netzstrom für diese Fahrt, etwa weil am Ziel geladen wird – Sonnenüberschuss lädt trotzdem.`,
     `Nach jeder Änderung meldet die Integration das sofort, damit die Ladeplanung neu rechnet. Die Karte lädt nach jeder Änderung – auch von anderen Geräten –, alle 10 Minuten und beim Zurückkehren zur Seite; ⟳ holt die Termine sofort.`,
@@ -612,6 +613,7 @@ export function hilfeAllgemeinHtml(m) {
     `<b>Zuletzt aktualisiert (neu in 1.17):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.`,
     `<b>⟳ Termine neu abholen:</b> Drückst du das ⟳ oben, dreht es sich mit pulsierendem Ring, bis die Termine neu abgeholt sind – danach kurz ein grünes ✓, bei einem Problem ein rotes ⚠. Lädt die Karte von selbst neu, dreht sich das ⟳ ebenfalls.`,
     `<b>Ansicht bleibt stehen (neu in 1.16):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.`,
+    `<b>Volle Breite:</b> Die Karte nutzt immer die ganze Breite des Fensters – am Handy, am Tablet und am Rechner.`,
   ]);
 }
 
@@ -2471,6 +2473,12 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
   // nach oben hinausgeschoben war. Am Aufbau der Karte ändert sich nichts: Pfeil und Zeile unten sind reine Gestaltung
   // (::after), der Tipp auf die Zeile unten wird an der Wurzel abgefangen; die Karte erfährt das Zuklappen wie gewohnt über
   // „toggle“. Ausnehmen: <details data-pebs-klapp="aus"> (z. B. Menüs, die nur wie ein Aufklapp-Bereich gebaut sind).
+  // Bereiche mit eigenem Verfahren (die Karte merkt sich selbst, was offen ist, und zeichnet neu; ab 02.01.2027): In die Zeile
+  // oben kommt ${PebsKlappen.kopf(offen)} – Doppelpfeil rechts, mit kopf(offen, true) steht davor „aufklappen“ bzw.
+  // „zuklappen“, mit kopf(offen, false, true) sitzt der Pfeil oben (der aufgeklappte Inhalt steckt in derselben Zeile). Ans
+  // Ende des offenen Bereichs kommt ${PebsKlappen.fuss(`data-aktion="…"`)} mit genau den data-Angaben der Zeile oben: eine
+  // Zeile über die ganze Breite, die dasselbe auslöst; danach rollt die Zeile oben wieder ins Bild. Ein kleiner Knopf oder Link,
+  // der darunter etwas aufklappt, bekommt ${PebsKlappen.kopfKlein(offen)}: kleiner Doppelpfeil hinter dem Text.
   // Einbinden: PebsKlappen.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
   class PebsKlappen {
     static anbinden(wurzel) {
@@ -2494,6 +2502,47 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
       }
       if (typeof wurzel.addEventListener !== "function") return;
       wurzel.addEventListener("click", (e) => this.klick(e));
+      wurzel.addEventListener("click", (e) => this.fussKlick(e), true);
+      wurzel.addEventListener("keydown", (e) => {
+        if (e.defaultPrevented || (e.key !== "Enter" && e.key !== " ") || !e.target?.classList?.contains("pebs-klapp-fuss")) return;
+        e.preventDefault();
+        e.target.click();
+      });
+    }
+
+    // Angaben für die Zeile oben eines Bereichs mit eigenem Verfahren
+    static kopf(auf, wort = false, innen = false) {
+      return ` data-pebs-kopf="${auf ? "auf" : "zu"}"${wort ? " data-pebs-wort" : ""}${innen ? " data-pebs-innen" : ""}`;
+    }
+
+    // kleiner Doppelpfeil hinter einem Knopf oder Link, der darunter etwas aufklappt
+    static kopfKlein(auf) {
+      return ` data-pebs-auf="${auf ? "auf" : "zu"}"`;
+    }
+
+    // Zeile „Zuklappen“ unten; angaben = dieselben data-Angaben wie in der Zeile oben
+    static fuss(angaben, text = "Zuklappen") {
+      return `<div class="pebs-klapp-fuss" role="button" tabindex="0" ${angaben}>${text}</div>`;
+    }
+
+    // Tipp auf „Zuklappen“ unten: Die Karte klappt selbst zu (gleiche data-Angaben) – hier rollt nur die Zeile oben ins Bild
+    fussKlick(e) {
+      const f = e.target?.closest?.(".pebs-klapp-fuss");
+      if (!f || typeof requestAnimationFrame !== "function") return;
+      const daten = [...f.attributes].filter((a) => a.name.startsWith("data-") && !/^data-pebs-(kopf|auf|wort|innen|weiter)$/.test(a.name));
+      if (!daten.length) return;
+      const passt = (el) => daten.every((a) => el.getAttribute(a.name) === a.value);
+      const wahl = daten.map((a) => `[${a.name}]`).join("");
+      const zeigen = (rest) => {
+        const kopf = [...this.wurzel.querySelectorAll(`[data-pebs-kopf]${wahl}, [data-pebs-auf]${wahl}`)].find(passt);
+        if (kopf && (kopf.getAttribute("data-pebs-kopf") || kopf.getAttribute("data-pebs-auf")) === "zu") {
+          if (typeof PebsPosition !== "undefined" && PebsPosition.zeigen) return PebsPosition.zeigen(kopf);
+          const r = kopf.getBoundingClientRect();
+          const hoehe = window.innerHeight || document.documentElement.clientHeight;
+          if (r.top < 64 || r.top > hoehe - 40) kopf.scrollIntoView({ block: "center", behavior: "auto" });
+        } else if (rest) setTimeout(() => zeigen(rest - 1), 120);
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => zeigen(5)));
     }
 
     // Ein Klick, der den Bereich selbst trifft (nicht seinen Inhalt), und zwar in der Zeile ganz unten
@@ -2548,6 +2597,35 @@ if (typeof HTMLElement !== "undefined" && typeof customElements !== "undefined" 
           margin: 8px 0 0; padding: 10px 30px 10px 4px; border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
           color: var(--secondary-text-color, #727272); font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
           background: ${hoch} right 4px center / 22px 22px no-repeat; -webkit-tap-highlight-color: transparent; }
+        [data-pebs-kopf] { position: relative; box-sizing: border-box; cursor: pointer; padding-right: 34px !important;
+          -webkit-tap-highlight-color: transparent; }
+        [data-pebs-kopf][data-pebs-innen] { padding-right: 0 !important; }
+        [data-pebs-kopf]::after { content: ""; position: absolute; right: 6px; top: 50%; width: 22px; height: 22px; margin: -11px 0 0;
+          padding: 0; border: 0; transform: none; background: #8a8a8a; pointer-events: none;
+          -webkit-mask: ${runter} center / 22px 22px no-repeat; mask: ${runter} center / 22px 22px no-repeat; }
+        [data-pebs-kopf="auf"]::after { -webkit-mask-image: ${hoch}; mask-image: ${hoch}; }
+        [data-pebs-kopf][data-pebs-innen]::after { top: 10px; margin: 0; }
+        [data-pebs-kopf][data-pebs-wort] { padding-right: 112px !important; }
+        [data-pebs-kopf][data-pebs-wort]::before { content: "aufklappen"; position: absolute; right: 31px; top: 50%; height: 20px;
+          margin: -10px 0 0; line-height: 20px; font-size: 12px; font-weight: 600; color: var(--primary-color, #03a9f4);
+          white-space: nowrap; pointer-events: none; }
+        [data-pebs-kopf="auf"][data-pebs-wort]::before { content: "zuklappen"; }
+        [data-pebs-kopf][data-pebs-wort]::after { background: var(--primary-color, #03a9f4); }
+        [data-pebs-auf]::after { content: ""; display: inline-block; flex: none; width: 16px; height: 16px; margin: 0 -2px 0 4px; padding: 0;
+          border: 0; vertical-align: -3px; background: currentColor; -webkit-mask: ${runter} center / 16px 16px no-repeat;
+          mask: ${runter} center / 16px 16px no-repeat; }
+        [data-pebs-auf="auf"]::after { -webkit-mask-image: ${hoch}; mask-image: ${hoch}; }
+        :is(.kpi, .kachel)[data-pebs-auf] { position: relative; }
+        :is(.kpi, .kachel)[data-pebs-auf]::after { position: absolute; top: 7px; right: 8px; margin: 0; background: #8a8a8a; }
+        .pebs-klapp-fuss { display: block; box-sizing: border-box; width: 100%; margin: 8px 0 2px; padding: 8px 34px 8px 10px;
+          min-height: 36px; line-height: 20px; border: 0; border-radius: 8px; font-size: 13px; font-weight: 600; text-align: left;
+          color: var(--secondary-text-color, #727272); cursor: pointer; user-select: none; -webkit-user-select: none;
+          background: ${hoch} right 6px center / 22px 22px no-repeat rgba(127, 127, 127, 0.14);
+          -webkit-tap-highlight-color: transparent; }
+        @media (max-width: 480px) {
+          [data-pebs-kopf][data-pebs-wort] { padding-right: 34px !important; }
+          [data-pebs-kopf][data-pebs-wort]::before { display: none; }
+        }
       `;
     }
   }
